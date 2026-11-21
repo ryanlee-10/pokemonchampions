@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { CustomPokemon, PlayerTeam } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
+import { MOVES_DATABASE } from '../data/moves';
 
 import {
   Package,
@@ -15,10 +16,16 @@ import {
   Copy,
   Check,
   FileText,
-  AlertTriangle
+  AlertTriangle,
+  Dumbbell,
+  Sparkles
 } from 'lucide-react';
 import { ItemSelect } from './ItemSelect';
-import { exportTeamToShowdown, parseShowdownText } from '../utils/showdownParser';
+import { exportTeamToShowdown, parseShowdownText, validateRegMCTeam } from '../utils/showdownParser';
+
+function createPokemonInstanceId(): string {
+  return `pkmn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+}
 
 
 interface BoxesScreenProps {
@@ -29,7 +36,10 @@ interface BoxesScreenProps {
   onUpdatePcBox: (box: CustomPokemon[]) => void;
   onUpdateTeams?: (teams: PlayerTeam[]) => void;
   onBackToMenu: () => void;
+  onTrainPokemon?: (pokemonId: string) => void;
 }
+
+const ROSTER_FILTERS = ['ALL', 'MEGA', 'Dragon', 'Fairy', 'Steel', 'Fire', 'Water', 'Electric', 'Grass', 'Fighting', 'Ghost', 'Psychic', 'Dark', 'Ground', 'Flying', 'Ice'];
 
 export const BoxesScreen: React.FC<BoxesScreenProps> = ({
   activeTeam,
@@ -38,6 +48,7 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
   onUpdateTeam,
   onUpdatePcBox,
   onUpdateTeams,
+  onTrainPokemon,
 }) => {
   const [battleTeams, setBattleTeams] = useState<PlayerTeam[]>(() => {
     if (initialTeams && initialTeams.length > 0) return initialTeams;
@@ -61,8 +72,10 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
     error?: string;
   } | null>(null);
   const [copiedExport, setCopiedExport] = useState<boolean>(false);
+  const [quickCopied, setQuickCopied] = useState<boolean>(false);
 
   const [rosterSearchQuery, setRosterSearchQuery] = useState<string>('');
+  const [rosterFilter, setRosterFilter] = useState<string>('ALL');
   const [boxSearchQuery, setBoxSearchQuery] = useState<string>('');
   const [editingTeamNameIdx, setEditingTeamNameIdx] = useState<number | null>(null);
   const [newTeamNameInput, setNewTeamNameInput] = useState<string>('');
@@ -70,20 +83,34 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
   const currentTeam = battleTeams[activeTeamIdx] || battleTeams[0];
   const currentTeamPokemon = currentTeam ? currentTeam.pokemon : [];
 
-  // Item Clause calculation for current team
-  const currentTeamItemCounts: Record<string, number> = {};
+  // Reg M-C Legality validation & Mega Stone count for active team
+  const regValidation = validateRegMCTeam(currentTeamPokemon);
+  let megaCapableCount = 0;
   currentTeamPokemon.forEach((p) => {
-    if (p.item && p.item !== 'none') {
-      currentTeamItemCounts[p.item] = (currentTeamItemCounts[p.item] || 0) + 1;
+    const spec = POKEMON_ROSTER.find((s) => s.id === p.speciesId);
+    if (spec?.megaForm) {
+      const forms = Array.isArray(spec.megaForm) ? spec.megaForm : [spec.megaForm];
+      if (forms.some((f) => f.megaStoneId === p.item)) megaCapableCount++;
     }
   });
 
-  const takenItemMap: Record<string, string> = {};
-  currentTeamPokemon.forEach((p) => {
-    if (p.item && p.item !== 'none') {
-      takenItemMap[p.item] = p.id;
+  const handleQuickExportPokepaste = async () => {
+    const text = exportTeamToShowdown(currentTeamPokemon);
+    if (!text) return;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        setQuickCopied(true);
+        window.setTimeout(() => setQuickCopied(false), 2200);
+        return;
+      }
+    } catch {
+      // Fall back to opening the export modal with textarea
     }
-  });
+    setShowdownTab('export');
+    setCopiedExport(false);
+    setShowShowdownModal(true);
+  };
 
   // Sync state upward
   const syncTeamState = (newTeamPkmn: CustomPokemon[], newTeamsState?: PlayerTeam[]) => {
@@ -233,7 +260,7 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
     if (!spec) return;
 
     const newPkmn: CustomPokemon = {
-      id: `pkmn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      id: createPokemonInstanceId(),
       speciesId: spec.id,
       nickname: spec.name,
       level: 50,
@@ -263,6 +290,16 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
           <Package size={28} /> Box & Team Manager
         </h2>
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            className="btn-ghost flex items-center gap-2 border border-white/10"
+            onClick={handleQuickExportPokepaste}
+            disabled={currentTeamPokemon.length === 0}
+            title="Copy active team as Showdown Pokepaste"
+          >
+            {quickCopied ? <Check size={16} color="#34d399" /> : <Copy size={16} />}
+            {quickCopied ? 'Copied!' : 'Export Pokepaste'}
+          </button>
           <button 
             className="btn-ghost flex items-center gap-2 border border-white/10"
             onClick={() => {
@@ -322,6 +359,85 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
             </button>
           </div>
 
+          {/* Squad Status & Reg M-C Legality Banner */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px 12px', borderRadius: '10px', background: 'rgba(15, 23, 42, 0.65)', border: '1px solid rgba(255,255,255,0.08)', marginBottom: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '11px', fontWeight: 800, color: '#cbd5e1', letterSpacing: '0.04em' }}>
+                SQUAD ({currentTeamPokemon.length}/6)
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                {megaCapableCount > 0 && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '2px 8px', borderRadius: '999px', fontSize: '10px', fontWeight: 800, background: 'rgba(232, 121, 249, 0.14)', border: '1px solid rgba(232, 121, 249, 0.4)', color: '#f0abfc' }}>
+                    <Sparkles size={11} /> {megaCapableCount} Mega ({megaCapableCount > 1 ? '1/Battle' : 'Ready'})
+                  </span>
+                )}
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    fontSize: '10px',
+                    fontWeight: 800,
+                    background: regValidation.valid ? 'rgba(16, 185, 129, 0.14)' : 'rgba(244, 63, 94, 0.16)',
+                    border: `1px solid ${regValidation.valid ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.45)'}`,
+                    color: regValidation.valid ? '#34d399' : '#fda4af',
+                  }}
+                >
+                  {regValidation.valid ? <Check size={11} /> : <AlertTriangle size={11} />}
+                  {regValidation.valid
+                    ? 'Reg M-C Legal'
+                    : `Reg M-C: ${regValidation.errors.length} Issue${regValidation.errors.length > 1 ? 's' : ''}`}
+                </span>
+              </div>
+            </div>
+            {(regValidation.errors.length > 0 || regValidation.warnings.length > 0) && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                {regValidation.errors.map((err, idx) => (
+                  <span
+                    key={`err-${idx}`}
+                    title={err}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      background: 'rgba(244, 63, 94, 0.14)',
+                      border: '1px solid rgba(244, 63, 94, 0.35)',
+                      color: '#fda4af',
+                    }}
+                  >
+                    <AlertTriangle size={10} /> {err}
+                  </span>
+                ))}
+                {regValidation.warnings.map((warn, idx) => (
+                  <span
+                    key={`warn-${idx}`}
+                    title={warn}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      background: 'rgba(245, 158, 11, 0.14)',
+                      border: '1px solid rgba(245, 158, 11, 0.35)',
+                      color: '#fcd34d',
+                    }}
+                  >
+                    <AlertTriangle size={10} /> {warn}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="glass-card team-slots-container">
             {[0, 1, 2, 3, 4, 5].map(slotIdx => {
               const pkmn = currentTeamPokemon[slotIdx];
@@ -342,9 +458,42 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                     onDragEnd={handleDragEnd}
                   >
                     <img src={spec.spriteUrl} alt={spec.name} className="slot-sprite" draggable={false} />
-                    <div className="slot-info">
-                      <div className="slot-name">{pkmn.nickname || spec.name}</div>
-                      <div className="slot-item">
+                    <div className="slot-info" style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                        <div className="slot-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {pkmn.nickname || spec.name}
+                        </div>
+                        {onTrainPokemon && (
+                          <button
+                            type="button"
+                            title="Train SP & Moves"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onTrainPokemon(pkmn.id);
+                            }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '2px 7px',
+                              borderRadius: '6px',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              background: 'rgba(56, 189, 248, 0.14)',
+                              border: '1px solid rgba(56, 189, 248, 0.35)',
+                              color: '#38bdf8',
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Dumbbell size={11} /> Train
+                          </button>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                        {pkmn.ability} · {pkmn.nature}
+                      </div>
+                      <div className="slot-item" onClick={(e) => e.stopPropagation()}>
                         <ItemSelect
                           value={pkmn.item}
                           onChange={(itemId) => handleItemChange(pkmn.id, 'TEAM', itemId)}
@@ -435,19 +584,26 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
           </div>
 
           {/* Action Bar / Inspector */}
-          <div className="action-bar glass-panel">
+          <div className="action-bar glass-panel" style={{ flexWrap: 'wrap', gap: '12px' }}>
             {selectedObject && selectedSpecies ? (
               <>
-                <div className="selected-mon-preview">
+                <div className="selected-mon-preview" style={{ gap: '12px' }}>
                   <img src={selectedSpecies.spriteUrl} alt={selectedSpecies.name} className="w-12 h-12 object-contain" />
                   <div>
-                    <div className="font-bold">{selectedObject.nickname || selectedSpecies.name}</div>
-                    <div className="text-xs text-muted">{selectedSlot?.location === 'TEAM' ? 'In Battle Team' : 'In PC Box'}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span className="font-bold">{selectedObject.nickname || selectedSpecies.name}</span>
+                      <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', background: selectedSlot?.location === 'TEAM' ? 'rgba(56, 189, 248, 0.16)' : 'rgba(148, 163, 184, 0.16)', color: selectedSlot?.location === 'TEAM' ? '#38bdf8' : '#cbd5e1' }}>
+                        {selectedSlot?.location === 'TEAM' ? 'In Squad' : 'PC Box'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-muted" style={{ marginTop: '2px' }}>
+                      {selectedObject.ability} · {selectedObject.nature} · {(selectedObject.moves || []).slice(0, 4).map((m) => MOVES_DATABASE[m]?.name || m).join(' / ')}
+                    </div>
                   </div>
                 </div>
                 
-                <div className="flex items-center gap-3">
-                  <div style={{ width: '200px' }}>
+                <div className="flex items-center gap-3" style={{ flexWrap: 'wrap' }}>
+                  <div style={{ width: '190px' }}>
                     <ItemSelect
                       value={selectedObject.item}
                       onChange={(itemId) => handleItemChange(selectedObject.id, selectedSlot!.location, itemId)}
@@ -461,6 +617,17 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                       enforceItemClause={selectedSlot?.location === 'TEAM'}
                     />
                   </div>
+
+                  {onTrainPokemon && (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '12px' }}
+                      onClick={() => onTrainPokemon(selectedObject.id)}
+                    >
+                      <Dumbbell size={15} /> Train SP & Moves
+                    </button>
+                  )}
                   
                   {selectedSlot?.location === 'BOX' && (
                     <button className="btn-danger" onClick={() => handleDeleteFromBox(selectedObject.id)}>
@@ -471,7 +638,7 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
               </>
             ) : (
               <div className="text-sm text-muted px-2 w-full text-center">
-                Select a Pokémon to inspect and change items.
+                Select a Pokémon to inspect moves, change held item, or jump to SP & Move Training.
               </div>
             )}
           </div>
@@ -482,30 +649,60 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
       {showAddModal && (
         <div className="modal-overlay">
           <div className="modal-content animate-in">
-            <div className="modal-header">
-              <div>
-                <h3 className="font-bold text-xl">Add to PC Box</h3>
-                <p className="text-sm text-muted">Select a Pokémon from the National Dex</p>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="relative">
-                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-                  <input
-                    type="text"
-                    placeholder="Search name or type..."
-                    value={rosterSearchQuery}
-                    onChange={e => setRosterSearchQuery(e.target.value)}
-                    className="input-base pl-9 w-64"
-                  />
+            <div className="modal-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <h3 className="font-bold text-xl">Add to PC Box — Regulation M-C Roster ({POKEMON_ROSTER.length})</h3>
+                  <p className="text-sm text-muted">Select a Pokémon from the official Regulation M-C Dex</p>
                 </div>
-                <button className="btn-ghost" onClick={() => setShowAddModal(false)}>
-                  <X size={24} />
-                </button>
+                <div className="flex items-center gap-4">
+                  <div className="relative">
+                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+                    <input
+                      type="text"
+                      placeholder="Search name or type..."
+                      value={rosterSearchQuery}
+                      onChange={e => setRosterSearchQuery(e.target.value)}
+                      className="input-base pl-9 w-64"
+                    />
+                  </div>
+                  <button className="btn-ghost" onClick={() => setShowAddModal(false)}>
+                    <X size={24} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Filter Pills */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {ROSTER_FILTERS.map((f) => {
+                  const active = rosterFilter === f;
+                  return (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setRosterFilter(f)}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        background: active ? 'rgba(56, 189, 248, 0.22)' : 'rgba(255,255,255,0.06)',
+                        border: `1px solid ${active ? '#38bdf8' : 'rgba(255,255,255,0.12)'}`,
+                        color: active ? '#e0f2fe' : '#94a3b8',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {f === 'ALL' ? 'All' : f === 'MEGA' ? '✦ Mega Capable' : f}
+                    </button>
+                  );
+                })}
               </div>
             </div>
             
             <div className="modal-body box-grid p-2">
               {POKEMON_ROSTER.filter(spec => {
+                if (rosterFilter === 'MEGA' && !spec.megaForm) return false;
+                if (rosterFilter !== 'ALL' && rosterFilter !== 'MEGA' && !spec.types.includes(rosterFilter as any)) return false;
                 if (!rosterSearchQuery.trim()) return true;
                 const q = rosterSearchQuery.toLowerCase();
                 return spec.name.toLowerCase().includes(q) || spec.types.some(t => t.toLowerCase().includes(q));
@@ -514,7 +711,7 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                   <img src={spec.spriteUrl} alt={spec.name} className="box-mon-sprite" />
                   <span className="box-mon-name">{spec.name}</span>
                   <div className="flex gap-1 mt-1 justify-center w-full">
-                    {spec.types.slice(0, 1).map(t => (
+                    {spec.types.slice(0, 2).map(t => (
                       <span key={t} className={`type-badge type-${t.toLowerCase()} text-[8px] px-1 py-0.5`}>{t}</span>
                     ))}
                   </div>

@@ -13,6 +13,11 @@ export const SOUND_MOVES = new Set([
   'perish_song',
   'snarl',
   'roar',
+  'screech',
+  'metal_sound',
+  'alluring_voice',
+  'disarming_voice',
+  'psychic_noise',
   'overdrive'
 ]);
 
@@ -20,10 +25,15 @@ export const MULTI_HIT_CONFIGS: Record<string, { maxHits: number; perHitAccuracy
   population_bomb: { maxHits: 10, perHitAccuracy: true },
   dragon_darts: { maxHits: 2 },
   dual_wingbeat: { maxHits: 2, perHitAccuracy: true },
+  dual_chop: { maxHits: 2, perHitAccuracy: true },
   twin_beam: { maxHits: 2 },
   triple_axel: { maxHits: 3, perHitAccuracy: true, escalatingPower: [20, 40, 60] },
   water_shuriken: { maxHits: 5 },
-  scale_shot: { maxHits: 5 }
+  scale_shot: { maxHits: 5 },
+  icicle_spear: { maxHits: 5 },
+  bullet_seed: { maxHits: 5 },
+  rock_blast: { maxHits: 5 },
+  pin_missile: { maxHits: 5 }
 };
 
 export const STAT_DISPLAY_NAMES: Record<string, string> = {
@@ -37,12 +47,16 @@ export const STAT_DISPLAY_NAMES: Record<string, string> = {
 };
 
 export type LogMeta = {
-  kind?: 'damage' | 'heal' | 'status' | 'stat' | 'faint' | 'ability' | 'field' | 'switch' | 'move';
+  kind?: 'damage' | 'heal' | 'status' | 'stat' | 'faint' | 'ability' | 'field' | 'switch' | 'move' | 'mega';
   id?: string;
+  ids?: string[];
+  targetIds?: string[];
   amount?: number;
   stat?: string;
   dir?: 'up' | 'down';
   field?: any;
+  eff?: number;
+  isCrit?: boolean;
   moveId?: string;
   moveType?: string;
   category?: 'Physical' | 'Special' | 'Status';
@@ -55,7 +69,7 @@ export type Logger = (msg: string, meta?: LogMeta) => void;
 /** Visual-only state of a Pokémon captured at the moment a log line was emitted. */
 export type MonSnapshot = Pick<
   ActivePokemonState,
-  'currentHp' | 'maxStats' | 'isFainted' | 'status' | 'statStages' | 'activeSpriteUrl' | 'isMegaEvolved' | 'activeTypes' | 'ability' | 'item' | 'nickname'
+  'currentHp' | 'maxStats' | 'isFainted' | 'status' | 'statStages' | 'activeSpriteUrl' | 'isMegaEvolved' | 'activeTypes' | 'ability' | 'item' | 'nickname' | 'isProtecting' | 'protectType' | 'substituteHp'
 >;
 
 /** Snapshot of both sides at a point during turn resolution (used for step-by-step replay). */
@@ -79,7 +93,10 @@ const snapshotMon = (p: ActivePokemonState): MonSnapshot => ({
   activeTypes: p.activeTypes ? [...p.activeTypes] : undefined,
   ability: p.ability,
   item: p.item,
-  nickname: p.nickname
+  nickname: p.nickname,
+  isProtecting: p.isProtecting,
+  protectType: p.protectType,
+  substituteHp: p.substituteHp
 });
 
 export const resetVolatileStatus = (pkmn: ActivePokemonState) => {
@@ -117,8 +134,8 @@ export const applyEntranceHazards = (
   const hasStealthRock = isMyMon ? updated.stealthRockTeam1 : updated.stealthRockTeam2;
   const toxicSpikesLayers = isMyMon ? updated.toxicSpikesTeam1 : updated.toxicSpikesTeam2;
 
-  // 1. Stealth Rock
-  if (hasStealthRock) {
+  // 1. Stealth Rock (blocked by Magic Guard)
+  if (hasStealthRock && enteringMon.ability !== 'Magic Guard') {
     const monTypes = enteringMon.activeTypes || enteringMon.species.types;
     const rockEffectiveness = getTypeEffectiveness('Rock', monTypes);
     const damageFraction = (1 / 8) * rockEffectiveness;
@@ -152,6 +169,35 @@ export const applyEntranceHazards = (
   return updated;
 };
 
+/** Activates Terrain Seeds (Grassy/Electric/Psychic/Misty Seed) for active Pokémon on matching terrain (also triggers Unburden). */
+export const checkTerrainSeeds = (
+  mons: ActivePokemonState[],
+  terrain: BattleFieldConditions['terrain'],
+  logger: Logger
+) => {
+  if (!terrain || terrain === 'None') return;
+  const seedMap: Record<string, { terrain: BattleFieldConditions['terrain']; stat: 'defense' | 'spDef'; label: string }> = {
+    grassy_seed: { terrain: 'Grassy', stat: 'defense', label: 'Defense' },
+    electric_seed: { terrain: 'Electric', stat: 'defense', label: 'Defense' },
+    psychic_seed: { terrain: 'Psychic', stat: 'spDef', label: 'Sp. Def' },
+    misty_seed: { terrain: 'Misty', stat: 'spDef', label: 'Sp. Def' },
+  };
+  for (const mon of mons) {
+    if (!mon || mon.isFainted || mon.currentHp <= 0 || mon.itemConsumed) continue;
+    const cfg = seedMap[mon.item];
+    if (!cfg || cfg.terrain !== terrain) continue;
+    mon.itemConsumed = true;
+    const delta = mon.ability === 'Contrary' ? -1 : 1;
+    mon.statStages[cfg.stat] = Math.max(-6, Math.min(6, (mon.statStages[cfg.stat] || 0) + delta));
+    logger(`🌱 ${mon.nickname}'s ${mon.item.replace(/_/g, ' ')} boosted its ${cfg.label}!`, {
+      kind: 'stat',
+      id: mon.instanceId,
+      dir: delta > 0 ? 'up' : 'down',
+      stat: cfg.stat
+    });
+  }
+};
+
 export const checkEntranceAbilities = (
   enteringMon: ActivePokemonState,
   currentFields: BattleFieldConditions,
@@ -166,45 +212,61 @@ export const checkEntranceAbilities = (
   const effect = (text: string) => logger(text, { kind: 'field', field: { ...updated } });
   const terrainTurns = enteringMon.item === 'terrain_extender' ? 8 : 5;
   if (ab === 'Grassy Surge') {
-    updated.terrain = 'Grassy';
-    updated.terrainTurns = terrainTurns;
-    announce();
-    effect('The battlefield turned grassy!');
+    if (updated.terrain !== 'Grassy') {
+      updated.terrain = 'Grassy';
+      updated.terrainTurns = terrainTurns;
+      announce();
+      effect('The battlefield turned grassy!');
+    }
   } else if (ab === 'Psychic Surge') {
-    updated.terrain = 'Psychic';
-    updated.terrainTurns = terrainTurns;
-    announce();
-    effect('The battlefield got weird!');
+    if (updated.terrain !== 'Psychic') {
+      updated.terrain = 'Psychic';
+      updated.terrainTurns = terrainTurns;
+      announce();
+      effect('The battlefield got weird!');
+    }
   } else if (ab === 'Electric Surge' || ab === 'Hadron Engine') {
-    updated.terrain = 'Electric';
-    updated.terrainTurns = terrainTurns;
-    announce();
-    effect('An electric current ran across the battlefield!');
+    if (updated.terrain !== 'Electric') {
+      updated.terrain = 'Electric';
+      updated.terrainTurns = terrainTurns;
+      announce();
+      effect('An electric current ran across the battlefield!');
+    }
   } else if (ab === 'Misty Surge') {
-    updated.terrain = 'Misty';
-    updated.terrainTurns = terrainTurns;
-    announce();
-    effect('Mist swirled about the battlefield!');
+    if (updated.terrain !== 'Misty') {
+      updated.terrain = 'Misty';
+      updated.terrainTurns = terrainTurns;
+      announce();
+      effect('Mist swirled about the battlefield!');
+    }
   } else if (ab === 'Drought') {
-    updated.weather = 'Sun';
-    updated.weatherTurns = enteringMon.item === 'heat_rock' ? 8 : 5;
-    announce();
-    effect('The sunlight turned harsh!');
+    if (updated.weather !== 'Sun') {
+      updated.weather = 'Sun';
+      updated.weatherTurns = enteringMon.item === 'heat_rock' ? 8 : 5;
+      announce();
+      effect('The sunlight turned harsh!');
+    }
   } else if (ab === 'Drizzle') {
-    updated.weather = 'Rain';
-    updated.weatherTurns = enteringMon.item === 'damp_rock' ? 8 : 5;
-    announce();
-    effect('It started to rain!');
+    if (updated.weather !== 'Rain') {
+      updated.weather = 'Rain';
+      updated.weatherTurns = enteringMon.item === 'damp_rock' ? 8 : 5;
+      announce();
+      effect('It started to rain!');
+    }
   } else if (ab === 'Sand Stream') {
-    updated.weather = 'Sandstorm';
-    updated.weatherTurns = enteringMon.item === 'smooth_rock' ? 8 : 5;
-    announce();
-    effect('A sandstorm kicked up!');
+    if (updated.weather !== 'Sandstorm') {
+      updated.weather = 'Sandstorm';
+      updated.weatherTurns = enteringMon.item === 'smooth_rock' ? 8 : 5;
+      announce();
+      effect('A sandstorm kicked up!');
+    }
   } else if (ab === 'Snow Warning') {
-    updated.weather = 'Snow';
-    updated.weatherTurns = enteringMon.item === 'icy_rock' ? 8 : 5;
-    announce();
-    effect('It started to snow!');
+    if (updated.weather !== 'Snow') {
+      updated.weather = 'Snow';
+      updated.weatherTurns = enteringMon.item === 'icy_rock' ? 8 : 5;
+      announce();
+      effect('It started to snow!');
+    }
   } else if (ab === 'Hospitality') {
     announce();
     (allies || [])
@@ -252,6 +314,15 @@ export const checkEntranceAbilities = (
           return;
         }
         const cur = foe.statStages.attack || 0;
+        if (foe.ability === 'Contrary') {
+          if (cur >= 6) {
+            logger(`${foe.nickname}'s Attack won't go any higher!`, { kind: 'stat', id: foe.instanceId });
+            return;
+          }
+          foe.statStages.attack = cur + 1;
+          logger(`${foe.nickname}'s Contrary raised its Attack!`, { kind: 'stat', id: foe.instanceId, dir: 'up', stat: 'attack' });
+          return;
+        }
         if (cur <= -6) {
           logger(`${foe.nickname}'s Attack won't go any lower!`, { kind: 'stat', id: foe.instanceId });
           return;
@@ -267,7 +338,147 @@ export const checkEntranceAbilities = (
         }
       });
   }
+  const activePool = [enteringMon, ...(allies || []), ...(foes || [])].filter(
+    (p, idx, arr) => p && !p.isFainted && p.currentHp > 0 && arr.findIndex((x) => x?.instanceId === p.instanceId) === idx
+  );
+  checkTerrainSeeds(activePool, updated.terrain, logger);
   return updated;
+};
+
+/**
+ * Official Pokémon effective Speed calculation (Gen 8/9 & Pokémon Champions).
+ * Accounts for Mega Evolution speed look-ahead, stat stages, Paralysis, Quick Feet,
+ * Choice Scarf, weather Speed abilities (suppressed by Cloud Nine), Surge Surfer,
+ * Unburden, and Tailwind.
+ */
+export const computeEffectiveSpeed = (
+  pkmn: ActivePokemonState | undefined,
+  field: BattleFieldConditions,
+  isTeam1: boolean,
+  cloudNineActive: boolean = false,
+  action?: BattleAction,
+  teamRef?: ActivePokemonState[]
+): number => {
+  if (!pkmn) return 0;
+
+  let baseSpeed = pkmn.maxStats.speed;
+
+  // Look ahead for Mega Evolution speed update (strictly 1 Mega Evolution per team)
+  if (
+    action?.megaEvolve &&
+    !pkmn.isMegaEvolved &&
+    !(teamRef && teamRef.some((p) => p.isMegaEvolved)) &&
+    pkmn.species.megaForm
+  ) {
+    const megaForms = Array.isArray(pkmn.species.megaForm) ? pkmn.species.megaForm : [pkmn.species.megaForm];
+    const matchingMega = megaForms.find((mf) => mf.megaStoneId === pkmn.item);
+    if (matchingMega) {
+      const megaSpecies = { ...pkmn.species, baseStats: matchingMega.megaBaseStats };
+      const dummyCustom = {
+        id: pkmn.instanceId,
+        speciesId: pkmn.species.id,
+        nickname: pkmn.nickname,
+        level: pkmn.level,
+        item: pkmn.item,
+        ability: matchingMega.megaAbility,
+        nature: pkmn.originalNature || 'Hardy',
+        evs: pkmn.originalEvs || { hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 },
+        moves: []
+      };
+      baseSpeed = calculateAllStats(dummyCustom, megaSpecies).speed;
+    }
+  }
+
+  let spd = Math.floor(baseSpeed * getStatStageMultiplier(pkmn.statStages?.speed || 0));
+
+  // Quick Feet: 1.5x Speed when afflicted with any non-volatile status, ignoring Paralysis drop
+  if (pkmn.ability === 'Quick Feet' && pkmn.status) {
+    spd = Math.floor(spd * 1.5);
+  } else if (pkmn.status === 'Paralysis') {
+    spd = Math.floor(spd * 0.5);
+  }
+
+  if (pkmn.item === 'choice_scarf' && !pkmn.itemConsumed) {
+    spd = Math.floor(spd * 1.5);
+  }
+
+  if (!cloudNineActive) {
+    if (field.weather === 'Rain' && pkmn.ability === 'Swift Swim') {
+      spd = Math.floor(spd * 2);
+    } else if (field.weather === 'Sun' && pkmn.ability === 'Chlorophyll') {
+      spd = Math.floor(spd * 2);
+    } else if (field.weather === 'Sandstorm' && pkmn.ability === 'Sand Rush') {
+      spd = Math.floor(spd * 2);
+    } else if (field.weather === 'Snow' && pkmn.ability === 'Slush Rush') {
+      spd = Math.floor(spd * 2);
+    }
+  }
+
+  if (field.terrain === 'Electric' && pkmn.ability === 'Surge Surfer') {
+    spd = Math.floor(spd * 2);
+  }
+
+  if (pkmn.ability === 'Unburden' && pkmn.itemConsumed) {
+    spd = Math.floor(spd * 2);
+  }
+
+  const isTailwind = isTeam1
+    ? Boolean(field.tailwindTeam1 && field.tailwindTeam1 > 0)
+    : Boolean(field.tailwindTeam2 && field.tailwindTeam2 > 0);
+  if (isTailwind) {
+    spd = Math.floor(spd * 2);
+  }
+
+  return Math.max(1, spd);
+};
+
+/**
+ * Resolves simultaneous entrance abilities (e.g. Turn-0 leads or simultaneous replacements)
+ * in official Pokémon Speed order: highest effective Speed first (reversed under Trick Room),
+ * with a fair 50/50 random coin flip breaking Speed ties.
+ */
+export const resolveLeadEntranceAbilities = (
+  hostLeads: ActivePokemonState[],
+  guestLeads: ActivePokemonState[],
+  currentFields: BattleFieldConditions,
+  logger: Logger
+): BattleFieldConditions => {
+  const activePool = [...hostLeads, ...guestLeads].filter((m) => m && !m.isFainted && m.currentHp > 0);
+  const cloudNineActive = activePool.some((m) => m.ability === 'Cloud Nine');
+
+  const entries: { mon: ActivePokemonState; side: 'host' | 'guest'; speed: number; tie: number }[] = [
+    ...hostLeads
+      .filter((m) => m && !m.isFainted && m.currentHp > 0)
+      .map((mon) => ({
+        mon,
+        side: 'host' as const,
+        speed: computeEffectiveSpeed(mon, currentFields, true, cloudNineActive),
+        tie: Math.random(),
+      })),
+    ...guestLeads
+      .filter((m) => m && !m.isFainted && m.currentHp > 0)
+      .map((mon) => ({
+        mon,
+        side: 'guest' as const,
+        speed: computeEffectiveSpeed(mon, currentFields, false, cloudNineActive),
+        tie: Math.random(),
+      })),
+  ];
+
+  const isTrickRoom = Boolean(currentFields.trickRoom && currentFields.trickRoom > 0);
+  entries.sort((a, b) => {
+    const diff = isTrickRoom ? a.speed - b.speed : b.speed - a.speed;
+    if (diff !== 0) return diff;
+    return a.tie - b.tie;
+  });
+
+  let updatedField = { ...currentFields };
+  for (const entry of entries) {
+    const allies = entry.side === 'host' ? hostLeads : guestLeads;
+    const foes = entry.side === 'host' ? guestLeads : hostLeads;
+    updatedField = checkEntranceAbilities(entry.mon, updatedField, logger, foes, allies);
+  }
+  return updatedField;
 };
 
 export const resolveTurnCore = (
@@ -322,145 +533,66 @@ export const resolveTurnCore = (
       return p && !p.isFainted && p.currentHp > 0;
     });
 
-    const getEffectiveSpeed = (pkmn: ActivePokemonState | undefined, isPlayer: boolean, action?: BattleAction): number => {
-      if (!pkmn) return 0;
+    const isCloudNineOnField = () =>
+      [...hostActiveSlots.map((i) => nextMyTeam[i]), ...guestActiveSlots.map((i) => nextOppTeam[i])].some(
+        (p) => p && !p.isFainted && p.currentHp > 0 && p.ability === 'Cloud Nine'
+      );
 
-      let baseSpeed = pkmn.maxStats.speed;
-      
-      // Look ahead for Mega Evolution speed update
-      if (action?.megaEvolve && !pkmn.isMegaEvolved && pkmn.species.megaForm) {
-        const megaForms = Array.isArray(pkmn.species.megaForm) ? pkmn.species.megaForm : [pkmn.species.megaForm];
-        const matchingMega = megaForms.find((mf) => mf.megaStoneId === pkmn.item);
-        if (matchingMega) {
-          const megaSpecies = { ...pkmn.species, baseStats: matchingMega.megaBaseStats };
-          const dummyCustom = {
-            id: pkmn.instanceId,
-            speciesId: pkmn.species.id,
-            nickname: pkmn.nickname,
-            level: pkmn.level,
-            item: pkmn.item,
-            ability: matchingMega.megaAbility,
-            nature: pkmn.originalNature || 'Hardy',
-            evs: pkmn.originalEvs || { hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 },
-            moves: []
-          };
-          baseSpeed = calculateAllStats(dummyCustom, megaSpecies).speed;
-        }
-      }
+    const getEffectiveSpeed = (pkmn: ActivePokemonState | undefined, isPlayer: boolean, action?: BattleAction): number =>
+      computeEffectiveSpeed(pkmn, activeField, isPlayer, isCloudNineOnField(), action, isPlayer ? nextMyTeam : nextOppTeam);
 
-      let spd = baseSpeed * ((pkmn.statStages?.speed && pkmn.statStages.speed !== 0) ? (pkmn.statStages.speed > 0 ? (2 + pkmn.statStages.speed) / 2 : 2 / (2 - pkmn.statStages.speed)) : 1);
-      if (pkmn.status === 'Paralysis' && pkmn.ability !== 'Quick Feet') {
-        spd = Math.floor(spd * 0.5);
+    const getActionPriority = (act: BattleAction, actorPkmn: ActivePokemonState | undefined): number => {
+      if (act.type === 'SWITCH') return 6;
+      const move = act.moveId ? MOVES_DATABASE[act.moveId] : null;
+      let priority = move ? move.priority || 0 : 0;
+      if (move && move.id === 'grassy_glide' && activeField.terrain === 'Grassy' && actorPkmn && isGrounded(actorPkmn)) {
+        priority = 1;
       }
-      if (pkmn.item === 'choice_scarf') {
-        spd = Math.floor(spd * 1.5);
+      if (actorPkmn && actorPkmn.ability === 'Prankster' && move && move.category === 'Status') {
+        priority += 1;
       }
-      if (activeField.weather === 'Rain' && pkmn.ability === 'Swift Swim') {
-        spd = Math.floor(spd * 2);
+      if (actorPkmn && actorPkmn.ability === 'Gale Wings' && move && move.type === 'Flying' && actorPkmn.currentHp >= actorPkmn.maxStats.hp) {
+        priority += 1;
       }
-      if (activeField.weather === 'Sun' && pkmn.ability === 'Chlorophyll') {
-        spd = Math.floor(spd * 2);
-      }
-      if (activeField.weather === 'Sandstorm' && pkmn.ability === 'Sand Rush') {
-        spd = Math.floor(spd * 2);
-      }
-      if (activeField.weather === 'Snow' && pkmn.ability === 'Slush Rush') {
-        spd = Math.floor(spd * 2);
-      }
-      if (pkmn.ability === 'Unburden' && pkmn.itemConsumed) {
-        spd = Math.floor(spd * 2);
-      }
-      const isTailwind = isPlayer ? Boolean(activeField.tailwindTeam1 && activeField.tailwindTeam1 > 0) : Boolean(activeField.tailwindTeam2 && activeField.tailwindTeam2 > 0);
-      if (isTailwind) {
-        spd = Math.floor(spd * 2);
-      }
-      return spd;
+      return priority;
     };
 
-    // Combine actions and sort by priority & speed
+    // Build all queued actions with stable indices (for Sucker Punch / dynamic mid-turn ordering)
     const allActions: {
       action: BattleAction;
       isMyAction: boolean;
       actorTeamIndex: number;
-      speed: number;
-      priority: number;
       randomTiebreaker: number;
     }[] = [];
 
     myActs.forEach((act) => {
       const actualSlotIdx = alivePlayerActiveIndices[act.actorIndex] ?? hostActiveSlots[act.actorIndex] ?? hostActiveSlots[0];
-      const actorPkmn = nextMyTeam[actualSlotIdx];
-      let priority = 0;
-      if (act.type === 'SWITCH') {
-        priority = 6;
-      } else {
-        const move = act.moveId ? MOVES_DATABASE[act.moveId] : null;
-        priority = move ? move.priority || 0 : 0;
-        if (move && move.id === 'grassy_glide' && activeField.terrain === 'Grassy' && actorPkmn && isGrounded(actorPkmn)) {
-          priority = 1;
-        }
-        if (actorPkmn && actorPkmn.ability === 'Prankster' && move && move.category === 'Status') {
-          priority += 1;
-        }
-      }
       allActions.push({
         action: act,
         isMyAction: true,
         actorTeamIndex: actualSlotIdx,
-        speed: getEffectiveSpeed(actorPkmn, true, act),
-        priority,
         randomTiebreaker: Math.random()
       });
     });
 
     oppActs.forEach((act) => {
       const actualSlotIdx = aliveOppActiveIndices[act.actorIndex] ?? guestActiveSlots[act.actorIndex] ?? guestActiveSlots[0];
-      const actorPkmn = nextOppTeam[actualSlotIdx];
-      let priority = 0;
-      if (act.type === 'SWITCH') {
-        priority = 6;
-      } else {
-        const move = act.moveId ? MOVES_DATABASE[act.moveId] : null;
-        priority = move ? move.priority || 0 : 0;
-        if (move && move.id === 'grassy_glide' && activeField.terrain === 'Grassy' && actorPkmn && isGrounded(actorPkmn)) {
-          priority = 1;
-        }
-        if (actorPkmn && actorPkmn.ability === 'Prankster' && move && move.category === 'Status') {
-          priority += 1;
-        }
-      }
       allActions.push({
         action: act,
         isMyAction: false,
         actorTeamIndex: actualSlotIdx,
-        speed: getEffectiveSpeed(actorPkmn, false, act),
-        priority,
         randomTiebreaker: Math.random()
       });
-    });
-
-    // Sort by priority desc, then speed desc (or asc in Trick Room), then random tiebreaker
-    allActions.sort((a, b) => {
-      if (b.priority !== a.priority) return b.priority - a.priority;
-      
-      let speedDiff = b.speed - a.speed;
-      if (activeField.trickRoom && activeField.trickRoom > 0) {
-        speedDiff = a.speed - b.speed;
-      }
-      
-      if (speedDiff === 0) {
-        return b.randomTiebreaker - a.randomTiebreaker;
-      }
-      return speedDiff;
     });
 
     // Track conditions activated during this turn so they don't decrement on the setup turn
     const conditionsSetThisTurn = new Set<string>();
     const executedActionIndices = new Set<number>();
 
-    // Execute actions sequentially
-    allActions.forEach(({ action, isMyAction, actorTeamIndex }, actionIndex) => {
-      executedActionIndices.add(actionIndex);
+    // Execute actions dynamically in Gen 8/9 & Pokémon Champions Speed order:
+    // Re-evaluate priority, effective Speed (Tailwind, Trick Room, Weather/Terrain abilities,
+    // Unburden, Quick Feet, Choice Scarf, Paralysis, stat drops), Stall, and tiebreakers before EVERY action!
+    const executeQueuedAction = ({ action, isMyAction, actorTeamIndex }: (typeof allActions)[number], actionIndex: number) => {
       const attackerTeam = isMyAction ? nextMyTeam : nextOppTeam;
       const defenderTeam = isMyAction ? nextOppTeam : nextMyTeam;
       const attackerActiveIndices = isMyAction ? hostActiveSlots : guestActiveSlots;
@@ -468,12 +600,25 @@ export const resolveTurnCore = (
 
       const attacker = attackerTeam[actorTeamIndex];
 
-      if (!attacker || attacker.isFainted || attacker.currentHp <= 0) return;
+      if (
+        !attacker ||
+        attacker.isFainted ||
+        attacker.currentHp <= 0 ||
+        !attackerActiveIndices.includes(actorTeamIndex)
+      ) {
+        return;
+      }
+      executedActionIndices.add(actionIndex);
 
       // Handle SWITCH
       if (action.type === 'SWITCH' && action.switchToTeamIndex !== undefined) {
         const newPkmn = attackerTeam[action.switchToTeamIndex];
-        if (newPkmn && newPkmn.currentHp > 0) {
+        if (
+          newPkmn &&
+          !newPkmn.isFainted &&
+          newPkmn.currentHp > 0 &&
+          !attackerActiveIndices.includes(action.switchToTeamIndex)
+        ) {
           // Switch-out abilities: Regenerator & Natural Cure
           if (attacker.ability === 'Regenerator') {
             const regenAmount = Math.floor(attacker.maxStats.hp / 3);
@@ -492,7 +637,6 @@ export const resolveTurnCore = (
             attacker.status = undefined;
           }
 
-          pushLog(`🔄 ${attacker.nickname} withdrew! Go! ${newPkmn.nickname}!`);
           const slotPos = attackerActiveIndices.indexOf(actorTeamIndex);
           if (slotPos !== -1) {
             attackerActiveIndices[slotPos] = action.switchToTeamIndex;
@@ -500,6 +644,10 @@ export const resolveTurnCore = (
           resetVolatileStatus(attacker);
           newPkmn.turnsOnField = 0; // Freshly entered field! Becomes 1 at end of turn for next attack turn!
           newPkmn.proteanUsed = false;
+          pushLog(`🔄 ${attacker.nickname} withdrew! Go! ${newPkmn.nickname}!`, {
+            kind: 'switch',
+            id: newPkmn.instanceId
+          });
 
           // Hazards apply on entry!
           activeField = applyEntranceHazards(newPkmn, activeField, isMyAction, pushLog);
@@ -517,8 +665,8 @@ export const resolveTurnCore = (
         return;
       }
 
-      // Execute Mega Evolution before move if requested
-      if (action.megaEvolve && !attacker.isMegaEvolved && attacker.species.megaForm) {
+      // Execute Mega Evolution before move if requested (strictly 1 Mega per team per battle)
+      if (action.megaEvolve && !attacker.isMegaEvolved && !attackerTeam.some((p) => p.isMegaEvolved) && attacker.species.megaForm) {
         const megaForms = Array.isArray(attacker.species.megaForm) ? attacker.species.megaForm : [attacker.species.megaForm];
         const matchingMega = megaForms.find((mf) => mf.megaStoneId === attacker.item);
         if (matchingMega) {
@@ -529,10 +677,11 @@ export const resolveTurnCore = (
             ...attacker.species,
             types: matchingMega.megaTypes || attacker.species.types
           };
+          attacker.activeTypes = matchingMega.megaTypes || attacker.species.types;
           if (matchingMega.megaSpriteUrl) {
             attacker.activeSpriteUrl = matchingMega.megaSpriteUrl;
           }
-          
+
           const megaSpecies = { ...attacker.species, baseStats: matchingMega.megaBaseStats };
           const dummyCustom = {
             id: attacker.instanceId,
@@ -546,7 +695,18 @@ export const resolveTurnCore = (
             moves: []
           };
           attacker.maxStats = calculateAllStats(dummyCustom, megaSpecies);
-          pushLog(`✨ ${attacker.nickname} Mega Evolved! Ability became ${matchingMega.megaAbility}!`);
+          pushLog(`✨ ${attacker.nickname} Mega Evolved! Ability became ${matchingMega.megaAbility}!`, {
+            kind: 'mega',
+            id: attacker.instanceId
+          });
+
+          const megaFoes = defenderActiveIndices
+            .map((i) => defenderTeam[i])
+            .filter((f) => f && !f.isFainted && f.currentHp > 0);
+          const megaAllies = attackerActiveIndices
+            .map((i) => attackerTeam[i])
+            .filter((a) => a && !a.isFainted && a.currentHp > 0);
+          activeField = checkEntranceAbilities(attacker, activeField, pushLog, megaFoes, megaAllies);
         }
       }
 
@@ -634,44 +794,28 @@ export const resolveTurnCore = (
           return;
         }
 
-        // Handle Weather-setting moves (Sunny Day, Rain Dance, Sandstorm, Snowscape)
-        if (move.weatherEffect) {
-          activeField = { ...activeField, weather: move.weatherEffect, weatherTurns: 5 };
-          conditionsSetThisTurn.add('weather');
-          const weatherText: Record<string, string> = {
-            Sun: '☀️ The sunlight turned harsh!',
-            Rain: '🌧️ Heavy rain began to fall!',
-            Sandstorm: '⏳ A sandstorm kicked up!',
-            Snow: '🌨️ It began to snow!'
-          };
-          pushLog(weatherText[move.weatherEffect] || `The weather changed to ${move.weatherEffect}!`);
-        }
-
-        // Handle Terrain-setting moves (Grassy Terrain, Psychic Terrain, Electric Terrain, Misty Terrain)
-        if (move.terrainEffect) {
-          activeField = { ...activeField, terrain: move.terrainEffect, terrainTurns: 5 };
-          conditionsSetThisTurn.add('terrain');
-          const terrainText: Record<string, string> = {
-            Grassy: '🌿 The battlefield turned grassy!',
-            Psychic: '🔮 The battlefield got weird!',
-            Electric: '⚡ An electric current ran across the battlefield!',
-            Misty: '🌫️ Mist swirled around the battlefield!'
-          };
-          pushLog(terrainText[move.terrainEffect] || `The terrain became ${move.terrainEffect}!`);
-        }
-
-        // Handle Charging turn requirement (1-turn instant in matching weather: Solar Beam in Sun, Electro Shot in Rain)
+        // Handle Charging turn requirement (1-turn instant in matching weather: Solar Beam/Blade in Sun, Electro Shot in Rain)
         if (move.requiresCharge && !attacker.isChargingMove) {
           const isInstantWeather =
-            (move.id === 'solar_beam' && (activeField.weather === 'Sun' || attacker.ability === 'Drought')) ||
+            ((move.id === 'solar_beam' || move.id === 'solar_blade') && (activeField.weather === 'Sun' || attacker.ability === 'Drought')) ||
             (move.id === 'electro_shot' && (activeField.weather === 'Rain' || attacker.ability === 'Drizzle'));
 
           if (!isInstantWeather) {
             attacker.isChargingMove = true;
             pushLog(`⚡ ${attacker.nickname} is absorbing energy for ${move.name}!`);
+            if (move.id === 'meteor_beam' && attacker.statStages) {
+              const delta = attacker.ability === 'Contrary' ? -1 : 1;
+              attacker.statStages.spAtk = Math.max(-6, Math.min(6, (attacker.statStages.spAtk || 0) + delta));
+              pushLog(`✨ ${attacker.nickname}'s Sp. Atk ${delta > 0 ? 'rose' : 'fell'}!`, {
+                kind: 'stat',
+                id: attacker.instanceId,
+                dir: delta > 0 ? 'up' : 'down',
+                stat: 'spAtk'
+              });
+            }
             return;
           } else {
-            const weatherName = move.id === 'solar_beam' ? 'harsh sunlight' : 'heavy rain';
+            const weatherName = move.id === 'electro_shot' ? 'heavy rain' : 'harsh sunlight';
             pushLog(`✨ ${attacker.nickname} absorbed energy for ${move.name} instantly in the ${weatherName}!`);
           }
         }
@@ -684,13 +828,58 @@ export const resolveTurnCore = (
           attacker.mustRecharge = true;
         }
 
+        // Compute visual moveType (reflecting Pixilate / Aerilate / Liquid Voice / Weather Ball) and exact targetIds
+        let visualMoveType: string = move.type;
+        if (attacker.ability === 'Pixilate' && visualMoveType === 'Normal') visualMoveType = 'Fairy';
+        else if (attacker.ability === 'Aerilate' && visualMoveType === 'Normal') visualMoveType = 'Flying';
+        else if (attacker.ability === 'Liquid Voice' && SOUND_MOVES.has(move.id)) visualMoveType = 'Water';
+        else if (move.id === 'weather_ball' && activeField.weather && activeField.weather !== 'Clear') {
+          if (activeField.weather === 'Sun') visualMoveType = 'Fire';
+          else if (activeField.weather === 'Rain') visualMoveType = 'Water';
+          else if (activeField.weather === 'Sandstorm') visualMoveType = 'Rock';
+          else if (activeField.weather === 'Snow') visualMoveType = 'Ice';
+        }
+
+        const resolvedTargetIds: string[] = (() => {
+          if (move.target === 'Self') return [attacker.instanceId];
+          if (move.target === 'Ally') {
+            const allyIdx = attackerActiveIndices.find((idx) => idx !== actorTeamIndex);
+            return allyIdx !== undefined && attackerTeam[allyIdx] ? [attackerTeam[allyIdx].instanceId] : [attacker.instanceId];
+          }
+          if (move.target === 'SpreadEnemies' || move.target === 'AllAdjacent') {
+            return defenderActiveIndices
+              .map((idx) => defenderTeam[idx])
+              .filter((p) => p && !p.isFainted && p.currentHp > 0)
+              .map((p) => p.instanceId);
+          }
+          const tSlot = action.targetSlot || 0;
+          const redirector = format === 'Doubles'
+            ? defenderActiveIndices.find((idx) => {
+                const p = defenderTeam[idx];
+                if (!p || p.isFainted || p.currentHp <= 0 || !p.isFollowMeActive) return false;
+                if (p.lastUsedMoveId === 'rage_powder') {
+                  const atkTypes = attacker.activeTypes || attacker.species.types;
+                  if (atkTypes.includes('Grass') || attacker.item === 'safety_goggles') return false;
+                }
+                return true;
+              })
+            : undefined;
+          const tIdx = redirector ?? (defenderActiveIndices[tSlot] ?? defenderActiveIndices[0]);
+          const tMon = defenderTeam[tIdx];
+          if (tMon && !tMon.isFainted && tMon.currentHp > 0) return [tMon.instanceId];
+          const fallback = defenderActiveIndices.map((idx) => defenderTeam[idx]).find((p) => p && !p.isFainted && p.currentHp > 0);
+          return fallback ? [fallback.instanceId] : [];
+        })();
+
         const moveLogMeta: LogMeta = {
           kind: 'move',
           id: attacker.instanceId,
           moveId: move.id,
-          moveType: move.type,
+          moveType: visualMoveType,
           category: move.category,
-          targetSlot: action.targetSlot
+          targetSlot: action.targetSlot,
+          targetIds: resolvedTargetIds,
+          targetId: resolvedTargetIds[0]
         };
 
         // Glaive Rush: User takes 2x double damage until its next move
@@ -711,14 +900,19 @@ export const resolveTurnCore = (
         }
 
         const checkMoveHit = (m: typeof move, _atk: typeof attacker, def: typeof attacker): boolean => {
+          if (_atk.ability === 'No Guard' || def.ability === 'No Guard') return true;
           if (def.isGlaiveRushVulnerable) return true; // All moves hit during Glaive Rush vulnerability
           if (activeField.weather === 'Rain' && (m.id === 'thunder' || m.id === 'hurricane')) return true;
+          if (activeField.weather === 'Snow' && m.id === 'blizzard') return true;
           if (activeField.weather === 'Sun' && (m.id === 'thunder' || m.id === 'hurricane')) {
             return Math.random() * 100 <= 50; // Accuracy drops to 50% in Sun
           }
           if (m.accuracy === null || m.accuracy === undefined || m.accuracy === 0) return true;
           let finalAccuracy = m.accuracy;
           if (_atk.item === 'wide_lens') finalAccuracy *= 1.1;
+          if (activeField.weather === 'Snow' && def.ability === 'Snow Cloak' && _atk.ability !== 'Mold Breaker') {
+            finalAccuracy *= 0.8;
+          }
           return Math.random() * 100 <= finalAccuracy;
         };
 
@@ -727,6 +921,9 @@ export const resolveTurnCore = (
           moveEffectivePriority = 1;
         }
         if (attacker.ability === 'Prankster' && move.category === 'Status') {
+          moveEffectivePriority += 1;
+        }
+        if (attacker.ability === 'Gale Wings' && move.type === 'Flying' && attacker.currentHp >= attacker.maxStats.hp) {
           moveEffectivePriority += 1;
         }
 
@@ -743,10 +940,11 @@ export const resolveTurnCore = (
           }
         };
 
-        const applyStatStages = (target: ActivePokemonState, stat: string, stages: number) => {
+        const applyStatStages = (target: ActivePokemonState, stat: string, rawStages: number) => {
           if (!target || target.isFainted || !target.statStages) return;
           const statKey = stat as keyof typeof target.statStages;
           if (!(statKey in target.statStages)) return;
+          const stages = target.ability === 'Contrary' ? -rawStages : rawStages;
 
           // Clear Body / White Smoke / Full Metal Body prevents stat reduction from opponent
           if (stages < 0 && target !== attacker) {
@@ -760,6 +958,17 @@ export const resolveTurnCore = (
             if (target.ability === 'Mirror Armor') {
               pushLog(`🪞 ${target.nickname}'s Mirror Armor reflected the stat drop!`);
               applyStatStages(attacker, stat, stages);
+              return;
+            }
+            const targetTypes = target.activeTypes || target.species.types;
+            const targetSideTeam = nextMyTeam.some((p) => p.instanceId === target.instanceId) ? nextMyTeam : nextOppTeam;
+            const targetSideActive = targetSideTeam === nextMyTeam ? hostActiveSlots : guestActiveSlots;
+            const hasFlowerVeil = targetTypes.includes('Grass') && targetSideActive.some((idx) => {
+              const ally = targetSideTeam[idx];
+              return ally && !ally.isFainted && ally.currentHp > 0 && ally.ability === 'Flower Veil';
+            });
+            if (hasFlowerVeil) {
+              pushLog(`🌸 Flower Veil prevented ${target.nickname}'s stats from being lowered!`);
               return;
             }
           }
@@ -816,11 +1025,35 @@ export const resolveTurnCore = (
         // --- NON-DAMAGING / STATUS MOVES EXECUTION ---
         if (move.category === 'Status' || move.power === 0) {
           // 1. Protect & Shield variants
-          if (move.id === 'protect' || move.id === 'spiky_shield' || move.id === 'kings_shield') {
+          if (move.id === 'protect' || move.id === 'detect' || move.id === 'spiky_shield' || move.id === 'kings_shield') {
+            if (move.id === 'kings_shield' && attacker.ability === 'Stance Change' && attacker.isBladeForme) {
+              const prevAtk = attacker.maxStats.attack;
+              const prevSpA = attacker.maxStats.spAtk;
+              attacker.maxStats = {
+                ...attacker.maxStats,
+                attack: attacker.maxStats.defense,
+                defense: prevAtk,
+                spAtk: attacker.maxStats.spDef,
+                spDef: prevSpA,
+              };
+              attacker.isBladeForme = false;
+              pushLog(`🛡️ ${attacker.nickname} changed to Shield Forme!`, { kind: 'ability', id: attacker.instanceId });
+            }
             attacker.isProtecting = true;
-            attacker.protectType = move.id as 'protect' | 'spiky_shield' | 'kings_shield';
+            attacker.protectType = (move.id === 'detect' ? 'protect' : move.id) as 'protect' | 'spiky_shield' | 'kings_shield';
             const shieldEmoji = move.id === 'spiky_shield' ? '🌵' : move.id === 'kings_shield' ? '⚔️' : '🛡️';
             pushLog(`${shieldEmoji} ${attacker.nickname} protected itself with ${move.name}!`);
+            return;
+          }
+          if (move.id === 'quick_guard') {
+            attackerActiveIndices.forEach((idx) => {
+              const ally = attackerTeam[idx];
+              if (ally && !ally.isFainted) {
+                ally.isProtecting = true;
+                ally.protectType = 'quick_guard';
+              }
+            });
+            pushLog(`🛡️ Quick Guard protected ${attacker.nickname}'s side against priority moves!`);
             return;
           }
           if (move.id === 'wide_guard') {
@@ -866,32 +1099,20 @@ export const resolveTurnCore = (
           }
 
           // 3. Terrain Moves
-          if (move.id === 'grassy_terrain') {
+          if (move.id === 'grassy_terrain' || move.id === 'electric_terrain' || move.id === 'psychic_terrain' || move.id === 'misty_terrain') {
             const turns = attacker.item === 'terrain_extender' ? 8 : 5;
-            activeField = { ...activeField, terrain: 'Grassy', terrainTurns: turns };
+            const terrainMap: Record<string, { t: 'Grassy' | 'Electric' | 'Psychic' | 'Misty'; msg: string }> = {
+              grassy_terrain: { t: 'Grassy', msg: `🌿 The battlefield turned grassy! (${turns} turns)` },
+              electric_terrain: { t: 'Electric', msg: `⚡ An electric current ran across the battlefield! (${turns} turns)` },
+              psychic_terrain: { t: 'Psychic', msg: `🔮 The battlefield got weird! (${turns} turns)` },
+              misty_terrain: { t: 'Misty', msg: `🌫️ Mist swirled around the battlefield! (${turns} turns)` },
+            };
+            const picked = terrainMap[move.id];
+            activeField = { ...activeField, terrain: picked.t, terrainTurns: turns };
             conditionsSetThisTurn.add('terrain');
-            pushLog(`🌿 The battlefield turned grassy! (${turns} turns)`, { kind: 'field', field: { ...activeField } });
-            return;
-          }
-          if (move.id === 'electric_terrain') {
-            const turns = attacker.item === 'terrain_extender' ? 8 : 5;
-            activeField = { ...activeField, terrain: 'Electric', terrainTurns: turns };
-            conditionsSetThisTurn.add('terrain');
-            pushLog(`⚡ An electric current ran across the battlefield! (${turns} turns)`, { kind: 'field', field: { ...activeField } });
-            return;
-          }
-          if (move.id === 'psychic_terrain') {
-            const turns = attacker.item === 'terrain_extender' ? 8 : 5;
-            activeField = { ...activeField, terrain: 'Psychic', terrainTurns: turns };
-            conditionsSetThisTurn.add('terrain');
-            pushLog(`🔮 The battlefield got weird! (${turns} turns)`, { kind: 'field', field: { ...activeField } });
-            return;
-          }
-          if (move.id === 'misty_terrain') {
-            const turns = attacker.item === 'terrain_extender' ? 8 : 5;
-            activeField = { ...activeField, terrain: 'Misty', terrainTurns: turns };
-            conditionsSetThisTurn.add('terrain');
-            pushLog(`🌫️ Mist swirled around the battlefield! (${turns} turns)`, { kind: 'field', field: { ...activeField } });
+            pushLog(picked.msg, { kind: 'field', field: { ...activeField } });
+            const allActive = [...hostActiveSlots.map((i) => nextMyTeam[i]), ...guestActiveSlots.map((i) => nextOppTeam[i])];
+            checkTerrainSeeds(allActive, picked.t, pushLog);
             return;
           }
 
@@ -971,7 +1192,7 @@ export const resolveTurnCore = (
           }
 
           // 6. Healing & Recovery
-          if (move.id === 'recover' || move.id === 'roost' || move.id === 'slack_off') {
+          if (move.id === 'recover' || move.id === 'roost' || move.id === 'slack_off' || move.id === 'soft_boiled' || move.id === 'milk_drink') {
             if (attacker.currentHp >= attacker.maxStats.hp) {
               pushLog(`${attacker.nickname}'s HP is already full!`);
               return;
@@ -983,6 +1204,67 @@ export const resolveTurnCore = (
               id: attacker.instanceId,
               amount: healAmount
             });
+            return;
+          }
+          if (move.id === 'synthesis' || move.id === 'moonlight' || move.id === 'morning_sun') {
+            if (attacker.currentHp >= attacker.maxStats.hp) {
+              pushLog(`${attacker.nickname}'s HP is already full!`);
+              return;
+            }
+            const frac = activeField.weather === 'Sun' ? 2 / 3 : (!activeField.weather || activeField.weather === 'Clear' ? 0.5 : 0.25);
+            const healAmount = Math.max(1, Math.floor(attacker.maxStats.hp * frac));
+            attacker.currentHp = Math.min(attacker.maxStats.hp, attacker.currentHp + healAmount);
+            pushLog(`💚 ${attacker.nickname} restored ${healAmount} HP with ${move.name}!`, {
+              kind: 'heal',
+              id: attacker.instanceId,
+              amount: healAmount
+            });
+            return;
+          }
+          if (move.id === 'rest') {
+            if (attacker.currentHp >= attacker.maxStats.hp && !attacker.status) {
+              pushLog(`${attacker.nickname} is already completely healthy!`);
+              return;
+            }
+            const healAmount = Math.max(0, attacker.maxStats.hp - attacker.currentHp);
+            attacker.currentHp = attacker.maxStats.hp;
+            attacker.status = 'Sleep';
+            pushLog(`💤 ${attacker.nickname} went to sleep and became healthy! (+${healAmount} HP)`, {
+              kind: 'heal',
+              id: attacker.instanceId,
+              amount: healAmount
+            });
+            return;
+          }
+          if (move.id === 'heal_pulse') {
+            const allyIdx = format === 'Doubles' ? attackerActiveIndices.find((idx) => idx !== actorTeamIndex) : undefined;
+            const targetAlly = allyIdx !== undefined ? attackerTeam[allyIdx] : attacker;
+            if (targetAlly && !targetAlly.isFainted && targetAlly.currentHp < targetAlly.maxStats.hp) {
+              const healAmount = Math.max(1, Math.floor(targetAlly.maxStats.hp / 2));
+              targetAlly.currentHp = Math.min(targetAlly.maxStats.hp, targetAlly.currentHp + healAmount);
+              pushLog(`💖 ${attacker.nickname} healed ${targetAlly.nickname} with Heal Pulse! (+${healAmount} HP)`, {
+                kind: 'heal',
+                id: targetAlly.instanceId,
+                amount: healAmount
+              });
+            }
+            return;
+          }
+          if (move.id === 'growth') {
+            const boost = activeField.weather === 'Sun' ? 2 : 1;
+            applyStatStages(attacker, 'attack', boost);
+            applyStatStages(attacker, 'spAtk', boost);
+            return;
+          }
+          if (move.id === 'tidy_up') {
+            activeField.stealthRockTeam1 = false;
+            activeField.stealthRockTeam2 = false;
+            activeField.toxicSpikesTeam1 = 0;
+            activeField.toxicSpikesTeam2 = 0;
+            [...nextMyTeam, ...nextOppTeam].forEach((p) => { p.substituteHp = undefined; });
+            pushLog(`🧹 ${attacker.nickname} tidied up all hazards and substitutes!`, { kind: 'field', field: { ...activeField } });
+            applyStatStages(attacker, 'attack', 1);
+            applyStatStages(attacker, 'speed', 1);
             return;
           }
           if (move.id === 'life_dew') {
@@ -998,6 +1280,19 @@ export const resolveTurnCore = (
                 });
               }
             });
+            return;
+          }
+          if (move.id === 'wish') {
+            const slotNum = attackerActiveIndices.indexOf(actorTeamIndex);
+            const wishHeal = Math.max(1, Math.floor(attacker.maxStats.hp / 2));
+            if (slotNum !== -1) {
+              if (isMyAction) {
+                activeField = { ...activeField, wishSlots1: { ...(activeField.wishSlots1 || {}), [slotNum]: { turns: 2, heal: wishHeal } } };
+              } else {
+                activeField = { ...activeField, wishSlots2: { ...(activeField.wishSlots2 || {}), [slotNum]: { turns: 2, heal: wishHeal } } };
+              }
+              pushLog(`🌟 ${attacker.nickname} made a wish!`);
+            }
             return;
           }
           if (move.id === 'revival_blessing') {
@@ -1214,6 +1509,10 @@ export const resolveTurnCore = (
             }
             defender.status = 'Burn';
             pushLog(`🔥 ${defender.nickname} was burned!`, { kind: 'status', id: defender.instanceId });
+            if (defender.ability === 'Synchronize' && !attacker.status && !attacker.isFainted && !(attacker.activeTypes || attacker.species.types).includes('Fire')) {
+              attacker.status = 'Burn';
+              pushLog(`🔄 ${defender.nickname}'s Synchronize burned ${attacker.nickname}!`, { kind: 'status', id: attacker.instanceId });
+            }
             return;
           }
 
@@ -1238,13 +1537,17 @@ export const resolveTurnCore = (
             }
             defender.status = 'Paralysis';
             pushLog(`⚡ ${defender.nickname} is paralyzed! It may be unable to move!`, { kind: 'status', id: defender.instanceId });
+            if (defender.ability === 'Synchronize' && !attacker.status && !attacker.isFainted && !(attacker.activeTypes || attacker.species.types).includes('Electric')) {
+              attacker.status = 'Paralysis';
+              pushLog(`🔄 ${defender.nickname}'s Synchronize paralyzed ${attacker.nickname}!`, { kind: 'status', id: attacker.instanceId });
+            }
             return;
           }
 
           // Poison move: toxic
           if (move.id === 'toxic') {
             const defTypes = defender.activeTypes || defender.species.types;
-            if (defTypes.includes('Poison') || defTypes.includes('Steel')) {
+            if ((defTypes.includes('Poison') || defTypes.includes('Steel')) && attacker.ability !== 'Corrosion') {
               pushLog(`☠️ ${defender.nickname} is immune to poison!`);
               return;
             }
@@ -1262,6 +1565,13 @@ export const resolveTurnCore = (
             }
             defender.status = 'Poison';
             pushLog(`☠️ ${defender.nickname} was badly poisoned!`, { kind: 'status', id: defender.instanceId });
+            if (defender.ability === 'Synchronize' && !attacker.status && !attacker.isFainted) {
+              const atkTypes = attacker.activeTypes || attacker.species.types;
+              if (!atkTypes.includes('Poison') && !atkTypes.includes('Steel')) {
+                attacker.status = 'Poison';
+                pushLog(`🔄 ${defender.nickname}'s Synchronize poisoned ${attacker.nickname}!`, { kind: 'status', id: attacker.instanceId });
+              }
+            }
             return;
           }
 
@@ -1291,13 +1601,13 @@ export const resolveTurnCore = (
               const newPkmn = attackerTeam[benchIdx];
               if (slotPos !== -1 && newPkmn) {
                 attackerActiveIndices[slotPos] = benchIdx;
-                attacker.statStages = { attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0, accuracy: 0, evasion: 0 };
-                attacker.turnsOnField = 0;
-                attacker.proteanUsed = false;
-                attacker.activeTypes = undefined;
+                resetVolatileStatus(attacker);
                 newPkmn.turnsOnField = 0;
                 newPkmn.proteanUsed = false;
-                pushLog(`🔄 ${attacker.nickname} parted and switched to ${newPkmn.nickname}!`);
+                pushLog(`🔄 ${attacker.nickname} parted and switched to ${newPkmn.nickname}!`, {
+                  kind: 'switch',
+                  id: newPkmn.instanceId
+                });
                 activeField = applyEntranceHazards(newPkmn, activeField, isMyAction, pushLog);
                 if (!newPkmn.isFainted) {
                   const foes = defenderActiveIndices
@@ -1313,8 +1623,8 @@ export const resolveTurnCore = (
             return;
           }
 
-          // Whirlwind
-          if (move.id === 'whirlwind') {
+          // Whirlwind & Roar
+          if (move.id === 'whirlwind' || move.id === 'roar') {
             const oppBench = defenderTeam
               .map((p, i) => ({ p, i }))
               .filter(({ p, i }) => !defenderActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0);
@@ -1323,13 +1633,10 @@ export const resolveTurnCore = (
               const defSlotPos = defenderActiveIndices.indexOf(targetSlotIdx);
               if (defSlotPos !== -1) {
                 defenderActiveIndices[defSlotPos] = chosen.i;
-                defender.statStages = { attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0, accuracy: 0, evasion: 0 };
-                defender.turnsOnField = 0;
-                defender.proteanUsed = false;
-                defender.activeTypes = undefined;
+                resetVolatileStatus(defender);
                 chosen.p.turnsOnField = 0;
                 chosen.p.proteanUsed = false;
-                pushLog(`💨 Whirlwind blew ${defender.nickname} away! In came ${chosen.p.nickname}!`);
+                pushLog(`💨 ${move.name} forced ${defender.nickname} out! In came ${chosen.p.nickname}!`);
                 activeField = applyEntranceHazards(chosen.p, activeField, !isMyAction, pushLog);
                 if (!chosen.p.isFainted) {
                   const foes = attackerActiveIndices
@@ -1342,13 +1649,56 @@ export const resolveTurnCore = (
                 }
               }
             } else {
-              pushLog(`${attacker.nickname} used Whirlwind... but there was no replacement Pokémon!`);
+              pushLog(`${attacker.nickname} used ${move.name}... but there was no replacement Pokémon!`);
             }
             return;
           }
 
-          // Trick
-          if (move.id === 'trick') {
+          // Defog: Clears hazards on both sides, opposing screens, and active terrain
+          if (move.id === 'defog') {
+            activeField.stealthRockTeam1 = false;
+            activeField.stealthRockTeam2 = false;
+            activeField.toxicSpikesTeam1 = 0;
+            activeField.toxicSpikesTeam2 = 0;
+            if (isMyAction) {
+              activeField.reflectTeam2 = 0;
+              activeField.lightScreenTeam2 = 0;
+              activeField.auroraVeilTeam2 = 0;
+            } else {
+              activeField.reflectTeam1 = 0;
+              activeField.lightScreenTeam1 = 0;
+              activeField.auroraVeilTeam1 = 0;
+            }
+            if (activeField.terrain && activeField.terrain !== 'None') {
+              activeField.terrain = 'None';
+              activeField.terrainTurns = 0;
+            }
+            applyStatStages(defender, 'evasion', -1);
+            pushLog(`🌪️ ${attacker.nickname}'s Defog cleared away hazards, opposing screens, and terrain!`, { kind: 'field', field: { ...activeField } });
+            return;
+          }
+
+          // Pain Split
+          if (move.id === 'pain_split') {
+            const avgHp = Math.max(1, Math.floor((attacker.currentHp + defender.currentHp) / 2));
+            attacker.currentHp = Math.min(attacker.maxStats.hp, avgHp);
+            defender.currentHp = Math.min(defender.maxStats.hp, avgHp);
+            pushLog(`⚖️ ${attacker.nickname} and ${defender.nickname} shared their pain! (HP set to ${avgHp})`);
+            return;
+          }
+
+          // Memento
+          if (move.id === 'memento') {
+            applyStatStages(defender, 'attack', -2);
+            applyStatStages(defender, 'spAtk', -2);
+            attacker.currentHp = 0;
+            attacker.isFainted = true;
+            pushLog(`💀 ${attacker.nickname} fainted to leave a Memento!`, { kind: 'faint', id: attacker.instanceId });
+            return;
+          }
+
+          // Trick & Switcheroo
+          if (move.id === 'trick' || move.id === 'switcheroo') {
             const userItem = attacker.item;
             attacker.item = defender.item;
             defender.item = userItem;
@@ -1510,9 +1860,59 @@ export const resolveTurnCore = (
         }
 
         // --- DAMAGING MOVE PREPARATION ---
+        // Damp blocks Explosion
+        if (move.id === 'explosion') {
+          const dampHolder = [...hostActiveSlots.map((i) => nextMyTeam[i]), ...guestActiveSlots.map((i) => nextOppTeam[i])]
+            .find((p) => p && !p.isFainted && p.currentHp > 0 && p.ability === 'Damp');
+          if (dampHolder) {
+            pushLog(`💧 ${dampHolder.nickname}'s Damp prevented ${attacker.nickname} from using Explosion!`, {
+              kind: 'ability',
+              id: dampHolder.instanceId
+            });
+            return;
+          }
+        }
+
+        // Stance Change (Aegislash): Switch into Blade Forme before attacking
+        if (attacker.ability === 'Stance Change' && !attacker.isBladeForme) {
+          const prevAtk = attacker.maxStats.attack;
+          const prevSpA = attacker.maxStats.spAtk;
+          attacker.maxStats = {
+            ...attacker.maxStats,
+            attack: attacker.maxStats.defense,
+            defense: prevAtk,
+            spAtk: attacker.maxStats.spDef,
+            spDef: prevSpA,
+          };
+          attacker.isBladeForme = true;
+          pushLog(`⚔️ ${attacker.nickname} changed to Blade Forme!`, { kind: 'ability', id: attacker.instanceId });
+        }
+
+        const isFairyAuraActive = [...hostActiveSlots.map((i) => nextMyTeam[i]), ...guestActiveSlots.map((i) => nextOppTeam[i])]
+          .some((p) => p && !p.isFainted && p.currentHp > 0 && p.ability === 'Fairy Aura');
+
+        const makeDefFieldFor = (targetMon: ActivePokemonState): CalcFieldConditions => ({
+          weather: activeField.weather,
+          terrain: activeField.terrain,
+          fairyAura: isFairyAuraActive,
+          friendGuard: format === 'Doubles' && defenderActiveIndices.some((idx) => {
+            const ally = defenderTeam[idx];
+            return ally && !ally.isFainted && ally.currentHp > 0 && ally.instanceId !== targetMon.instanceId && ally.ability === 'Friend Guard';
+          }),
+          auroraVeil: isMyAction
+            ? Boolean(activeField.auroraVeilTeam2 && activeField.auroraVeilTeam2 > 0)
+            : Boolean(activeField.auroraVeilTeam1 && activeField.auroraVeilTeam1 > 0),
+          reflect: isMyAction
+            ? Boolean(activeField.reflectTeam2 && activeField.reflectTeam2 > 0)
+            : Boolean(activeField.reflectTeam1 && activeField.reflectTeam1 > 0),
+          lightScreen: isMyAction
+            ? Boolean(activeField.lightScreenTeam2 && activeField.lightScreenTeam2 > 0)
+            : Boolean(activeField.lightScreenTeam1 && activeField.lightScreenTeam1 > 0),
+        });
         const defField: CalcFieldConditions = {
           weather: activeField.weather,
           terrain: activeField.terrain,
+          fairyAura: isFairyAuraActive,
           auroraVeil: isMyAction
             ? Boolean(activeField.auroraVeilTeam2 && activeField.auroraVeilTeam2 > 0)
             : Boolean(activeField.auroraVeilTeam1 && activeField.auroraVeilTeam1 > 0),
@@ -1524,6 +1924,35 @@ export const resolveTurnCore = (
             : Boolean(activeField.lightScreenTeam1 && activeField.lightScreenTeam1 > 0),
         };
         const isDefAuroraActive = defField.auroraVeil || false;
+
+        const tryEmergencyExit = (def: ActivePokemonState, prevHp: number) => {
+          if (def.ability !== 'Emergency Exit' || def.isFainted || def.currentHp <= 0) return;
+          const half = Math.floor(def.maxStats.hp / 2);
+          if (prevHp > half && def.currentHp <= half) {
+            const defIdx = defenderTeam.findIndex((p) => p.instanceId === def.instanceId);
+            const defSlotPos = defenderActiveIndices.indexOf(defIdx);
+            const benchIdx = defenderTeam.findIndex(
+              (p, i) => !defenderActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0
+            );
+            if (defSlotPos !== -1 && benchIdx !== -1) {
+              const incoming = defenderTeam[benchIdx];
+              defenderActiveIndices[defSlotPos] = benchIdx;
+              resetVolatileStatus(def);
+              incoming.turnsOnField = 0;
+              incoming.proteanUsed = false;
+              pushLog(`🏃 ${def.nickname}'s Emergency Exit triggered! It retreated and sent out ${incoming.nickname}!`, {
+                kind: 'ability',
+                id: def.instanceId
+              });
+              activeField = applyEntranceHazards(incoming, activeField, !isMyAction, pushLog);
+              if (!incoming.isFainted) {
+                const foes = attackerActiveIndices.map((i) => attackerTeam[i]).filter((f) => f && !f.isFainted && f.currentHp > 0);
+                const allies = defenderActiveIndices.map((i) => defenderTeam[i]).filter((a) => a && !a.isFainted && a.currentHp > 0);
+                activeField = checkEntranceAbilities(incoming, activeField, pushLog, foes, allies);
+              }
+            }
+          }
+        };
 
         const applyMoveSecondaryEffects = (m: typeof move, atk: typeof attacker, def: typeof attacker, damageDealt: number) => {
           // Sheer Force negates secondary effects
@@ -1538,11 +1967,26 @@ export const resolveTurnCore = (
             } else {
               def.isFlinched = true;
               pushLog(`💫 ${def.nickname} flinched!`);
+              if (def.ability === 'Steadfast' && !def.isFainted) {
+                applyStatStages(def, 'speed', 1);
+              }
             }
           }
 
           // 2. Status Effects (Burn, Paralysis, Sleep, Poison, Freeze)
           if (m.statusEffect && !def.status && !def.isFainted) {
+            const defTypesForStatus = def.activeTypes || def.species.types;
+            if (m.statusEffect === 'Poison' && (defTypesForStatus.includes('Poison') || defTypesForStatus.includes('Steel')) && atk.ability !== 'Corrosion') {
+              return;
+            }
+            const hasFlowerVeilStatus = defTypesForStatus.includes('Grass') && defenderActiveIndices.some((idx) => {
+              const ally = defenderTeam[idx];
+              return ally && !ally.isFainted && ally.currentHp > 0 && ally.ability === 'Flower Veil';
+            });
+            if (hasFlowerVeilStatus) {
+              pushLog(`🌸 Flower Veil protected ${def.nickname} from status conditions!`);
+              return;
+            }
             if (activeField.terrain === 'Electric' && m.statusEffect === 'Sleep' && isGrounded(def)) {
               pushLog(`⚡ Electric Terrain prevented ${def.nickname} from falling asleep!`);
               return;
@@ -1575,6 +2019,10 @@ export const resolveTurnCore = (
                 Freeze: '❄️'
               };
               pushLog(`${statusEmoji[m.statusEffect] || '✨'} ${def.nickname} was afflicted with ${m.statusEffect}!`);
+              if (def.ability === 'Synchronize' && !atk.status && !atk.isFainted && (m.statusEffect === 'Burn' || m.statusEffect === 'Paralysis' || m.statusEffect === 'Poison')) {
+                atk.status = m.statusEffect;
+                pushLog(`🔄 ${def.nickname}'s Synchronize passed ${m.statusEffect} back to ${atk.nickname}!`, { kind: 'status', id: atk.instanceId });
+              }
             }
           }
 
@@ -1621,13 +2069,27 @@ export const resolveTurnCore = (
                 return;
               }
 
+              let piercingMult = 1;
               if (defender.isProtecting) {
                 if (defender.protectType === 'wide_guard') {
                   pushLog(`🛡️ Wide Guard protected ${defender.nickname} from ${move.name}!`);
                   return;
                 }
-                pushLog(`🛡️ ${defender.nickname} protected itself!`);
-                return;
+                if (defender.protectType === 'quick_guard') {
+                  if (moveEffectivePriority > 0) {
+                    pushLog(`🛡️ Quick Guard protected ${defender.nickname} from ${move.name}!`);
+                    return;
+                  }
+                } else if (attacker.ability === 'Piercing Drill' && makesContact(move)) {
+                  piercingMult = 0.25;
+                  pushLog(`🔩 ${attacker.nickname}'s Piercing Drill broke through ${defender.nickname}'s protection!`, {
+                    kind: 'ability',
+                    id: attacker.instanceId
+                  });
+                } else {
+                  pushLog(`🛡️ ${defender.nickname} protected itself!`);
+                  return;
+                }
               }
 
               // Type Absorption Abilities (Flash Fire, Water Absorb, Volt Absorb, Sap Sipper)
@@ -1661,7 +2123,10 @@ export const resolveTurnCore = (
                 return;
               }
               defender.timesHit = (defender.timesHit || 0) + 1;
-              const res = calculateDamage(attacker, defender, move, format, false, attackerTeam, isDefAuroraActive, defField);
+              const rawRes = calculateDamage(attacker, defender, move, format, false, attackerTeam, isDefAuroraActive, makeDefFieldFor(defender));
+              const res = piercingMult < 1
+                ? { ...rawRes, damage: rawRes.effectiveness > 0 ? Math.max(1, Math.floor(rawRes.damage * piercingMult)) : 0 }
+                : rawRes;
 
               // Disguise Ability: Absorbs first damage hit
               if (defender.ability === 'Disguise' && !defender.isDisguiseBusted && res.damage > 0 && attacker.ability !== 'Mold Breaker') {
@@ -1709,7 +2174,13 @@ export const resolveTurnCore = (
               }
 
               if (res.description) pushLog(res.description);
-              pushLog(`${defender.nickname} took ${res.damage} damage!`, { kind: 'damage', id: defender.instanceId, amount: res.damage });
+              pushLog(`${defender.nickname} took ${res.damage} damage!`, {
+                kind: 'damage',
+                id: defender.instanceId,
+                amount: res.damage,
+                eff: res.effectiveness,
+                isCrit: res.isCrit
+              });
 
               // Stamina Ability: Boosts Defense by 1 when hit
               if (defender.ability === 'Stamina' && defender.currentHp > 0 && res.damage > 0) {
@@ -1857,6 +2328,63 @@ export const resolveTurnCore = (
                   defender.status = 'Poison';
                   pushLog(`☠️ ${attacker.nickname}'s Poison Touch poisoned ${defender.nickname}!`, { kind: 'status', id: defender.instanceId });
                 }
+                if (defender.ability === 'Effect Spore' && !attacker.isFainted && !attacker.status && !(attacker.activeTypes || attacker.species.types).includes('Grass') && attacker.item !== 'safety_goggles' && Math.random() < 0.3) {
+                  const r = Math.random();
+                  const spStatus: 'Sleep' | 'Paralysis' | 'Poison' = r < 0.34 ? 'Sleep' : r < 0.67 ? 'Paralysis' : 'Poison';
+                  attacker.status = spStatus;
+                  pushLog(`🍄 ${defender.nickname}'s Effect Spore afflicted ${attacker.nickname} with ${spStatus}!`, { kind: 'status', id: attacker.instanceId });
+                }
+              }
+
+              // Normal Gem consumption (triggers Unburden!)
+              if (res.damage > 0 && move.type === 'Normal' && attacker.item === 'normal_gem' && !attacker.itemConsumed) {
+                attacker.itemConsumed = true;
+                pushLog(`💎 ${attacker.nickname}'s Normal Gem powered up ${move.name}!`);
+              }
+
+              // Eject Button: Switch defender out on taking damage
+              if (res.damage > 0 && !defender.isFainted && defender.currentHp > 0 && defender.item === 'eject_button' && !defender.itemConsumed) {
+                const defIdx = defenderTeam.findIndex((p) => p.instanceId === defender.instanceId);
+                const defSlotPos = defenderActiveIndices.indexOf(defIdx);
+                const benchIdx = defenderTeam.findIndex((p, i) => !defenderActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0);
+                if (defSlotPos !== -1 && benchIdx !== -1) {
+                  defender.itemConsumed = true;
+                  const incoming = defenderTeam[benchIdx];
+                  defenderActiveIndices[defSlotPos] = benchIdx;
+                  resetVolatileStatus(defender);
+                  incoming.turnsOnField = 0;
+                  incoming.proteanUsed = false;
+                  pushLog(`🔴 ${defender.nickname}'s Eject Button activated! In came ${incoming.nickname}!`, { kind: 'switch', id: incoming.instanceId });
+                  activeField = applyEntranceHazards(incoming, activeField, !isMyAction, pushLog);
+                  if (!incoming.isFainted) {
+                    const foes = attackerActiveIndices.map((i) => attackerTeam[i]).filter((f) => f && !f.isFainted && f.currentHp > 0);
+                    const allies = defenderActiveIndices.map((i) => defenderTeam[i]).filter((a) => a && !a.isFainted && a.currentHp > 0);
+                    activeField = checkEntranceAbilities(incoming, activeField, pushLog, foes, allies);
+                  }
+                }
+              }
+
+              // Red Card: Force attacker to switch out on dealing damage
+              if (res.damage > 0 && !defender.isFainted && !attacker.isFainted && defender.item === 'red_card' && !defender.itemConsumed) {
+                const atkBench = attackerTeam
+                  .map((p, i) => ({ p, i }))
+                  .filter(({ p, i }) => !attackerActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0);
+                const atkSlotPos = attackerActiveIndices.indexOf(actorTeamIndex);
+                if (atkSlotPos !== -1 && atkBench.length > 0) {
+                  defender.itemConsumed = true;
+                  const chosen = atkBench[Math.floor(Math.random() * atkBench.length)];
+                  attackerActiveIndices[atkSlotPos] = chosen.i;
+                  resetVolatileStatus(attacker);
+                  chosen.p.turnsOnField = 0;
+                  chosen.p.proteanUsed = false;
+                  pushLog(`🟥 ${defender.nickname} held up its Red Card! ${attacker.nickname} was forced out for ${chosen.p.nickname}!`, { kind: 'switch', id: chosen.p.instanceId });
+                  activeField = applyEntranceHazards(chosen.p, activeField, isMyAction, pushLog);
+                  if (!chosen.p.isFainted) {
+                    const foes = defenderActiveIndices.map((i) => defenderTeam[i]).filter((f) => f && !f.isFainted && f.currentHp > 0);
+                    const allies = attackerActiveIndices.map((i) => attackerTeam[i]).filter((a) => a && !a.isFainted && a.currentHp > 0);
+                    activeField = checkEntranceAbilities(chosen.p, activeField, pushLog, foes, allies);
+                  }
+                }
               }
 
               // Cursed Body
@@ -1869,10 +2397,25 @@ export const resolveTurnCore = (
               // Spicy Spray ability (burns attacker when hit)
               if (defender.ability === 'Spicy Spray' && res.damage > 0 && !attacker.isFainted && !attacker.status) {
                 attacker.status = 'Burn';
-                pushLog(`🌶️ ${defender.nickname}'s Spicy Spray burned ${attacker.nickname}!`);
+                pushLog(`🌶️ ${defender.nickname}'s Spicy Spray burned ${attacker.nickname}!`, { kind: 'status', id: attacker.instanceId });
               }
+
+              // Incinerate: Burns up target's held Berry
+              if (move.id === 'incinerate' && res.damage > 0 && defender.item && !defender.itemConsumed && defender.item.includes('berry')) {
+                const burnedBerry = defender.item;
+                defender.item = 'none';
+                defender.itemConsumed = true;
+                pushLog(`🔥 ${defender.nickname}'s ${burnedBerry} was burned up by Incinerate!`);
+              }
+
+              tryEmergencyExit(defender, prevDefenderHp);
             }
           });
+          if (move.id === 'explosion' && !attacker.isFainted) {
+            attacker.currentHp = 0;
+            attacker.isFainted = true;
+            pushLog(`💥 ${attacker.nickname} fainted from Explosion!`, { kind: 'faint', id: attacker.instanceId });
+          }
         } else {
           // Single target attack
           const targetSlot = action.targetSlot || 0;
@@ -1942,6 +2485,7 @@ export const resolveTurnCore = (
             }
 
             // Protection check
+            let piercingMultSingle = 1;
             if (defender.isProtecting) {
               if (move.id === 'feint' || move.id === 'phantom_force') {
                 defender.isProtecting = false;
@@ -1949,6 +2493,18 @@ export const resolveTurnCore = (
                 pushLog(`🛡️ ${defender.nickname}'s protection was broken by ${move.name}!`);
               } else if (defender.protectType === 'wide_guard') {
                 // Wide Guard does not protect against single-target attacks!
+              } else if (defender.protectType === 'quick_guard') {
+                if (moveEffectivePriority > 0) {
+                  pushLog(`🛡️ Quick Guard protected ${defender.nickname} from ${move.name}!`);
+                  attacker.lastMoveFailed = true;
+                  return;
+                }
+              } else if (attacker.ability === 'Piercing Drill' && makesContact(move)) {
+                piercingMultSingle = 0.25;
+                pushLog(`🔩 ${attacker.nickname}'s Piercing Drill pierced through ${defender.nickname}'s protection!`, {
+                  kind: 'ability',
+                  id: attacker.instanceId
+                });
               } else {
                 if (move.id === 'high_jump_kick') {
                   const crashDmg = Math.max(1, Math.floor(attacker.maxStats.hp / 2));
@@ -2024,7 +2580,7 @@ export const resolveTurnCore = (
 
             if (!checkMoveHit(move, attacker, defender)) {
               pushLog(`${attacker.nickname}'s attack missed ${defender.nickname}!`);
-              if (move.id === 'high_jump_kick') {
+              if (move.id === 'high_jump_kick' || move.id === 'supercell_slam') {
                 const crashDmg = Math.max(1, Math.floor(attacker.maxStats.hp / 2));
                 attacker.currentHp = Math.max(0, attacker.currentHp - crashDmg);
                 pushLog(`💥 ${attacker.nickname} kept going and crashed! (-${crashDmg} HP)`);
@@ -2065,7 +2621,10 @@ export const resolveTurnCore = (
               }
 
               defender.timesHit = (defender.timesHit || 0) + 1;
-              const res = calculateDamage(attacker, defender, currentMove, format, false, attackerTeam, isDefAuroraActive, defField);
+              const rawRes = calculateDamage(attacker, defender, currentMove, format, false, attackerTeam, isDefAuroraActive, makeDefFieldFor(defender));
+              const res = piercingMultSingle < 1
+                ? { ...rawRes, damage: rawRes.effectiveness > 0 ? Math.max(1, Math.floor(rawRes.damage * piercingMultSingle)) : 0 }
+                : rawRes;
 
               // Disguise Ability: Absorbs first damage hit
               if (defender.ability === 'Disguise' && !defender.isDisguiseBusted && res.damage > 0 && attacker.ability !== 'Mold Breaker') {
@@ -2118,7 +2677,13 @@ export const resolveTurnCore = (
               }
 
               if (!multiHitConfig && res.description) pushLog(res.description);
-              pushLog(`${defender.nickname} took ${res.damage} damage!`, { kind: 'damage', id: defender.instanceId, amount: res.damage });
+              pushLog(`${defender.nickname} took ${res.damage} damage!`, {
+                kind: 'damage',
+                id: defender.instanceId,
+                amount: res.damage,
+                eff: res.effectiveness,
+                isCrit: res.isCrit
+              });
 
               // Stamina Ability
               if (defender.ability === 'Stamina' && defender.currentHp > 0 && res.damage > 0) {
@@ -2171,11 +2736,13 @@ export const resolveTurnCore = (
                 }
               }
 
-              // Sitrus Berry
+              // Sitrus Berry (+ Cheek Pouch bonus heal)
               if (defender.currentHp > 0 && defender.currentHp <= Math.floor(defender.maxStats.hp / 2) && defender.item === 'sitrus_berry' && !defender.itemConsumed) {
-                defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + Math.floor(defender.maxStats.hp / 4));
+                const sitrusHeal = Math.floor(defender.maxStats.hp / 4);
+                const cheekBonus = defender.ability === 'Cheek Pouch' ? Math.floor(defender.maxStats.hp / 3) : 0;
+                defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + sitrusHeal + cheekBonus);
                 defender.itemConsumed = true;
-                pushLog(`🫐 ${defender.nickname} restored its health using its Sitrus Berry!`);
+                pushLog(`🫐 ${defender.nickname} restored its health using its Sitrus Berry!${cheekBonus > 0 ? ' (Cheek Pouch bonus!)' : ''}`);
               }
 
               if (defender.currentHp <= 0) {
@@ -2232,14 +2799,73 @@ export const resolveTurnCore = (
                 pushLog(`❄️ The terrain was destroyed by Ice Spinner!`, { kind: 'field', field: { ...activeField } });
               }
 
+              // Brick Break & Psychic Fangs: Shatter opposing Reflect, Light Screen, and Aurora Veil
+              if ((move.id === 'brick_break' || move.id === 'psychic_fangs') && hitsLanded > 0) {
+                const hadScreens = isMyAction
+                  ? Boolean(activeField.reflectTeam2 || activeField.lightScreenTeam2 || activeField.auroraVeilTeam2)
+                  : Boolean(activeField.reflectTeam1 || activeField.lightScreenTeam1 || activeField.auroraVeilTeam1);
+                if (hadScreens) {
+                  if (isMyAction) {
+                    activeField.reflectTeam2 = 0;
+                    activeField.lightScreenTeam2 = 0;
+                    activeField.auroraVeilTeam2 = 0;
+                  } else {
+                    activeField.reflectTeam1 = 0;
+                    activeField.lightScreenTeam1 = 0;
+                    activeField.auroraVeilTeam1 = 0;
+                  }
+                  pushLog(`💥 ${attacker.nickname}'s ${move.name} shattered the opposing team's barriers!`, { kind: 'field', field: { ...activeField } });
+                }
+              }
+
+              // Clear Smog: Reset target's stat stages to 0
+              if (move.id === 'clear_smog' && !defender.isFainted && defender.statStages) {
+                defender.statStages = { attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0, accuracy: 0, evasion: 0 };
+                pushLog(`🌫️ ${defender.nickname}'s stat changes were eliminated by Clear Smog!`);
+              }
+
+              // Dragon Tail: Force target to switch out on hit
+              if (move.id === 'dragon_tail' && !defender.isFainted && defender.currentHp > 0) {
+                const oppBench = defenderTeam
+                  .map((p, i) => ({ p, i }))
+                  .filter(({ p, i }) => !defenderActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0);
+                if (oppBench.length > 0) {
+                  const chosen = oppBench[Math.floor(Math.random() * oppBench.length)];
+                  const defSlotPos = defenderActiveIndices.indexOf(targetSlotIdx);
+                  if (defSlotPos !== -1) {
+                    defenderActiveIndices[defSlotPos] = chosen.i;
+                    resetVolatileStatus(defender);
+                    chosen.p.turnsOnField = 0;
+                    chosen.p.proteanUsed = false;
+                    pushLog(`🐉 ${defender.nickname} was dragged out! In came ${chosen.p.nickname}!`);
+                    activeField = applyEntranceHazards(chosen.p, activeField, !isMyAction, pushLog);
+                  }
+                }
+              }
+
               // Knock Off: Item removal
               if (move.id === 'knock_off' && defender.item && !defender.itemConsumed && defender.item !== 'none') {
-                const isMegaStone = defender.item.endsWith('ite') || defender.item.endsWith('ite_x') || defender.item.endsWith('ite_y');
+                const isMegaStone = defender.item.endsWith('ite') || defender.item.endsWith('ite_x') || defender.item.endsWith('ite_y') || defender.item.endsWith('ite_z');
                 if (!isMegaStone) {
                   const knocked = defender.item;
                   defender.item = 'none';
                   defender.itemConsumed = true;
                   pushLog(`💥 ${attacker.nickname} knocked off ${defender.nickname}'s ${knocked}!`);
+                }
+              }
+
+              // Steel Beam: 50% max HP recoil
+              if (move.id === 'steel_beam' && !attacker.isFainted) {
+                const beamCost = Math.max(1, Math.ceil(attacker.maxStats.hp / 2));
+                attacker.currentHp = Math.max(0, attacker.currentHp - beamCost);
+                pushLog(`💥 ${attacker.nickname} took ${beamCost} recoil damage from Steel Beam!`, {
+                  kind: 'damage',
+                  id: attacker.instanceId,
+                  amount: beamCost
+                });
+                if (attacker.currentHp <= 0) {
+                  attacker.isFainted = true;
+                  pushLog(`${attacker.nickname} fainted!`, { kind: 'faint', id: attacker.instanceId });
                 }
               }
 
@@ -2341,6 +2967,63 @@ export const resolveTurnCore = (
                   defender.status = 'Poison';
                   pushLog(`☠️ ${attacker.nickname}'s Poison Touch poisoned ${defender.nickname}!`, { kind: 'status', id: defender.instanceId });
                 }
+                if (defender.ability === 'Effect Spore' && !attacker.isFainted && !attacker.status && !(attacker.activeTypes || attacker.species.types).includes('Grass') && attacker.item !== 'safety_goggles' && Math.random() < 0.3) {
+                  const r = Math.random();
+                  const spStatus: 'Sleep' | 'Paralysis' | 'Poison' = r < 0.34 ? 'Sleep' : r < 0.67 ? 'Paralysis' : 'Poison';
+                  attacker.status = spStatus;
+                  pushLog(`🍄 ${defender.nickname}'s Effect Spore afflicted ${attacker.nickname} with ${spStatus}!`, { kind: 'status', id: attacker.instanceId });
+                }
+              }
+
+              // Normal Gem consumption (triggers Unburden!)
+              if (totalDamageDealt > 0 && move.type === 'Normal' && attacker.item === 'normal_gem' && !attacker.itemConsumed) {
+                attacker.itemConsumed = true;
+                pushLog(`💎 ${attacker.nickname}'s Normal Gem powered up ${move.name}!`);
+              }
+
+              // Eject Button: Switch defender out on taking damage
+              if (totalDamageDealt > 0 && !defender.isFainted && defender.currentHp > 0 && defender.item === 'eject_button' && !defender.itemConsumed) {
+                const defIdx = defenderTeam.findIndex((p) => p.instanceId === defender.instanceId);
+                const defSlotPos = defenderActiveIndices.indexOf(defIdx);
+                const benchIdx = defenderTeam.findIndex((p, i) => !defenderActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0);
+                if (defSlotPos !== -1 && benchIdx !== -1) {
+                  defender.itemConsumed = true;
+                  const incoming = defenderTeam[benchIdx];
+                  defenderActiveIndices[defSlotPos] = benchIdx;
+                  resetVolatileStatus(defender);
+                  incoming.turnsOnField = 0;
+                  incoming.proteanUsed = false;
+                  pushLog(`🔴 ${defender.nickname}'s Eject Button activated! In came ${incoming.nickname}!`, { kind: 'switch', id: incoming.instanceId });
+                  activeField = applyEntranceHazards(incoming, activeField, !isMyAction, pushLog);
+                  if (!incoming.isFainted) {
+                    const foes = attackerActiveIndices.map((i) => attackerTeam[i]).filter((f) => f && !f.isFainted && f.currentHp > 0);
+                    const allies = defenderActiveIndices.map((i) => defenderTeam[i]).filter((a) => a && !a.isFainted && a.currentHp > 0);
+                    activeField = checkEntranceAbilities(incoming, activeField, pushLog, foes, allies);
+                  }
+                }
+              }
+
+              // Red Card: Force attacker to switch out on dealing damage
+              if (totalDamageDealt > 0 && !defender.isFainted && !attacker.isFainted && defender.item === 'red_card' && !defender.itemConsumed) {
+                const atkBench = attackerTeam
+                  .map((p, i) => ({ p, i }))
+                  .filter(({ p, i }) => !attackerActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0);
+                const atkSlotPos = attackerActiveIndices.indexOf(actorTeamIndex);
+                if (atkSlotPos !== -1 && atkBench.length > 0) {
+                  defender.itemConsumed = true;
+                  const chosen = atkBench[Math.floor(Math.random() * atkBench.length)];
+                  attackerActiveIndices[atkSlotPos] = chosen.i;
+                  resetVolatileStatus(attacker);
+                  chosen.p.turnsOnField = 0;
+                  chosen.p.proteanUsed = false;
+                  pushLog(`🟥 ${defender.nickname} held up its Red Card! ${attacker.nickname} was forced out for ${chosen.p.nickname}!`, { kind: 'switch', id: chosen.p.instanceId });
+                  activeField = applyEntranceHazards(chosen.p, activeField, isMyAction, pushLog);
+                  if (!chosen.p.isFainted) {
+                    const foes = defenderActiveIndices.map((i) => defenderTeam[i]).filter((f) => f && !f.isFainted && f.currentHp > 0);
+                    const allies = attackerActiveIndices.map((i) => attackerTeam[i]).filter((a) => a && !a.isFainted && a.currentHp > 0);
+                    activeField = checkEntranceAbilities(chosen.p, activeField, pushLog, foes, allies);
+                  }
+                }
               }
 
               // Cursed Body
@@ -2353,11 +3036,21 @@ export const resolveTurnCore = (
               // Spicy Spray ability
               if (defender.ability === 'Spicy Spray' && totalDamageDealt > 0 && !attacker.isFainted && !attacker.status) {
                 attacker.status = 'Burn';
-                pushLog(`🌶️ ${defender.nickname}'s Spicy Spray burned ${attacker.nickname}!`);
+                pushLog(`🌶️ ${defender.nickname}'s Spicy Spray burned ${attacker.nickname}!`, { kind: 'status', id: attacker.instanceId });
+              }
+
+              if (hitsLanded > 0) {
+                const startHp = defender.currentHp + totalDamageDealt;
+                tryEmergencyExit(defender, startHp);
               }
 
               // Pivot moves: U-turn, Flip Turn, Volt Switch
-              if ((move.id === 'u_turn' || move.id === 'flip_turn' || move.id === 'volt_switch') && !attacker.isFainted && attacker.currentHp > 0) {
+              if (
+                (move.id === 'u_turn' || move.id === 'flip_turn' || move.id === 'volt_switch') &&
+                !attacker.isFainted &&
+                attacker.currentHp > 0 &&
+                attackerActiveIndices.includes(actorTeamIndex)
+              ) {
                 const benchIdx = attackerTeam.findIndex(
                   (p, i) => !attackerActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0
                 );
@@ -2369,7 +3062,10 @@ export const resolveTurnCore = (
                     resetVolatileStatus(attacker);
                     newPkmn.turnsOnField = 0;
                     newPkmn.proteanUsed = false;
-                    pushLog(`🔄 ${attacker.nickname} pivoted and switched to ${newPkmn.nickname}!`);
+                    pushLog(`🔄 ${attacker.nickname} pivoted and switched to ${newPkmn.nickname}!`, {
+                      kind: 'switch',
+                      id: newPkmn.instanceId
+                    });
                     activeField = applyEntranceHazards(newPkmn, activeField, isMyAction, pushLog);
                     if (!newPkmn.isFainted) {
                       const foes = defenderActiveIndices
@@ -2387,7 +3083,36 @@ export const resolveTurnCore = (
           }
         }
       }
-    });
+    };
+
+    const pendingActionIndices = allActions.map((_, idx) => idx);
+    while (pendingActionIndices.length > 0) {
+      pendingActionIndices.sort((idxA, idxB) => {
+        const a = allActions[idxA];
+        const b = allActions[idxB];
+        const pkmnA = (a.isMyAction ? nextMyTeam : nextOppTeam)[a.actorTeamIndex];
+        const pkmnB = (b.isMyAction ? nextMyTeam : nextOppTeam)[b.actorTeamIndex];
+
+        const prioA = getActionPriority(a.action, pkmnA);
+        const prioB = getActionPriority(b.action, pkmnB);
+        if (prioB !== prioA) return prioB - prioA;
+
+        // Stall moves last within its priority bracket (for non-SWITCH moves)
+        const stallA = a.action.type === 'MOVE' && pkmnA?.ability === 'Stall' ? 1 : 0;
+        const stallB = b.action.type === 'MOVE' && pkmnB?.ability === 'Stall' ? 1 : 0;
+        if (stallA !== stallB) return stallA - stallB;
+
+        const spdA = getEffectiveSpeed(pkmnA, a.isMyAction, a.action);
+        const spdB = getEffectiveSpeed(pkmnB, b.isMyAction, b.action);
+        const speedDiff = activeField.trickRoom && activeField.trickRoom > 0 ? spdA - spdB : spdB - spdA;
+        if (speedDiff !== 0) return speedDiff;
+
+        return b.randomTiebreaker - a.randomTiebreaker;
+      });
+
+      const nextIdx = pendingActionIndices.shift()!;
+      executeQueuedAction(allActions[nextIdx], nextIdx);
+    }
 
     // Clear single-turn temporary flags (protect, flinch, helping hand, follow me, destiny bond)
     nextMyTeam.forEach((p) => {
@@ -2462,8 +3187,8 @@ export const resolveTurnCore = (
             pushLog(`${pkmn.nickname} fainted from Solar Power!`);
           }
         }
-        // Non-volatile status chip damage (Burn: 1/16, Poison: 1/8)
-        if (!pkmn.isFainted && pkmn.currentHp > 0) {
+        // Non-volatile status chip damage (Burn: 1/16, Poison: 1/8) — Magic Guard is immune
+        if (!pkmn.isFainted && pkmn.currentHp > 0 && pkmn.ability !== 'Magic Guard') {
           if (pkmn.status === 'Burn') {
             const burnDmg = Math.max(1, Math.floor(pkmn.maxStats.hp / 16));
             pkmn.currentHp = Math.max(0, pkmn.currentHp - burnDmg);
@@ -2551,6 +3276,34 @@ export const resolveTurnCore = (
       }
     });
 
+    // 1.5b Resolve Wish end-of-turn delayed healing
+    const resolveWishForSide = (slotsMap: Record<number, { turns: number; heal: number }> | undefined, activeSlots: number[], team: ActivePokemonState[]) => {
+      if (!slotsMap) return undefined;
+      const nextMap: Record<number, { turns: number; heal: number }> = {};
+      Object.entries(slotsMap).forEach(([slotKey, entry]) => {
+        const sIdx = Number(slotKey);
+        const rem = entry.turns - 1;
+        if (rem <= 0) {
+          const teamIdx = activeSlots[sIdx];
+          const recipient = teamIdx !== undefined ? team[teamIdx] : undefined;
+          if (recipient && !recipient.isFainted && recipient.currentHp > 0 && recipient.currentHp < recipient.maxStats.hp) {
+            const healed = Math.min(recipient.maxStats.hp - recipient.currentHp, entry.heal);
+            recipient.currentHp += healed;
+            pushLog(`🌟 ${recipient.nickname}'s wish came true! (+${healed} HP)`, {
+              kind: 'heal',
+              id: recipient.instanceId,
+              amount: healed
+            });
+          }
+        } else {
+          nextMap[sIdx] = { ...entry, turns: rem };
+        }
+      });
+      return Object.keys(nextMap).length > 0 ? nextMap : undefined;
+    };
+    activeField.wishSlots1 = resolveWishForSide(activeField.wishSlots1, hostActiveSlots, nextMyTeam);
+    activeField.wishSlots2 = resolveWishForSide(activeField.wishSlots2, guestActiveSlots, nextOppTeam);
+
     // 2. Sandstorm chip damage (1/16 max HP to non-Rock/Steel/Ground active Pokemon)
     if (activeField.weather === 'Sandstorm') {
       [...hostActiveSlots.map((i) => nextMyTeam[i]), ...guestActiveSlots.map((i) => nextOppTeam[i])].forEach((pkmn) => {
@@ -2562,7 +3315,8 @@ export const resolveTurnCore = (
             types.includes('Steel') ||
             pkmn.ability === 'Sand Force' ||
             pkmn.ability === 'Sand Rush' ||
-            pkmn.ability === 'Sand Veil';
+            pkmn.ability === 'Sand Veil' ||
+            pkmn.ability === 'Magic Guard';
           if (!isImmune) {
             const chip = Math.max(1, Math.floor(pkmn.maxStats.hp / 16));
             pkmn.currentHp = Math.max(0, pkmn.currentHp - chip);
@@ -2629,9 +3383,10 @@ export const resolveTurnCore = (
       if (activeField.auroraVeilTeam2 <= 0) pushLog(`❄️ Opposing Aurora Veil wore off!`, { kind: 'field', field: { ...activeField } });
     }
 
-    // 4. Process Guest / Opponent replacements
+    // 4. Process Guest / Opponent & Host / Player replacements (hazards first, then simultaneous entrance abilities in Speed order)
     let updatedOppActive = [...guestActiveSlots];
     snapGuestActive = updatedOppActive;
+    const newlyEnteredOpp: ActivePokemonState[] = [];
     guestActiveSlots.forEach((oppIdx, slotNum) => {
       const oppMon = nextOppTeam[oppIdx];
       if (oppMon && (oppMon.isFainted || oppMon.currentHp <= 0)) {
@@ -2642,12 +3397,10 @@ export const resolveTurnCore = (
           updatedOppActive[slotNum] = availableBenchIdx;
           const sentMon = nextOppTeam[availableBenchIdx];
           sentMon.turnsOnField = 1;
-          pushLog(`⚡ Opponent sent out ${sentMon.nickname}!`);
+          pushLog(`⚡ Opponent sent out ${sentMon.nickname}!`, { kind: 'switch', id: sentMon.instanceId });
           activeField = applyEntranceHazards(sentMon, activeField, false, pushLog);
-          if (!sentMon.isFainted) {
-            const hostFoes = hostActiveSlots.map((i) => nextMyTeam[i]).filter((f) => f && !f.isFainted && f.currentHp > 0);
-            const allies = updatedOppActive.map((i) => nextOppTeam[i]).filter((a) => a && !a.isFainted && a.currentHp > 0);
-            activeField = checkEntranceAbilities(sentMon, activeField, pushLog, hostFoes, allies);
+          if (!sentMon.isFainted && sentMon.currentHp > 0) {
+            newlyEnteredOpp.push(sentMon);
           }
         }
       }
@@ -2656,6 +3409,7 @@ export const resolveTurnCore = (
     // 5. Process Host / Player replacements
     let updatedMyActive = [...hostActiveSlots];
     snapHostActive = updatedMyActive;
+    const newlyEnteredMy: ActivePokemonState[] = [];
     hostActiveSlots.forEach((myIdx, slotNum) => {
       const myMon = nextMyTeam[myIdx];
       if (myMon && (myMon.isFainted || myMon.currentHp <= 0)) {
@@ -2666,16 +3420,48 @@ export const resolveTurnCore = (
           updatedMyActive[slotNum] = availableBenchIdx;
           const sentMon = nextMyTeam[availableBenchIdx];
           sentMon.turnsOnField = 1;
-          pushLog(`⚡ Go, ${sentMon.nickname}!`);
+          pushLog(`⚡ Go, ${sentMon.nickname}!`, { kind: 'switch', id: sentMon.instanceId });
           activeField = applyEntranceHazards(sentMon, activeField, true, pushLog);
-          if (!sentMon.isFainted) {
-            const guestFoes = updatedOppActive.map((i) => nextOppTeam[i]).filter((f) => f && !f.isFainted && f.currentHp > 0);
-            const allies = updatedMyActive.map((i) => nextMyTeam[i]).filter((a) => a && !a.isFainted && a.currentHp > 0);
-            activeField = checkEntranceAbilities(sentMon, activeField, pushLog, guestFoes, allies);
+          if (!sentMon.isFainted && sentMon.currentHp > 0) {
+            newlyEnteredMy.push(sentMon);
           }
         }
       }
     });
+
+    if (newlyEnteredMy.length > 0 || newlyEnteredOpp.length > 0) {
+      const allActiveMy = updatedMyActive.map((i) => nextMyTeam[i]).filter((p) => p && !p.isFainted && p.currentHp > 0);
+      const allActiveOpp = updatedOppActive.map((i) => nextOppTeam[i]).filter((p) => p && !p.isFainted && p.currentHp > 0);
+      const cloudNineNow = [...allActiveMy, ...allActiveOpp].some((p) => p.ability === 'Cloud Nine');
+      const entrants: { mon: ActivePokemonState; side: 'host' | 'guest'; speed: number; tie: number }[] = [
+        ...newlyEnteredMy.map((mon) => ({
+          mon,
+          side: 'host' as const,
+          speed: computeEffectiveSpeed(mon, activeField, true, cloudNineNow),
+          tie: Math.random(),
+        })),
+        ...newlyEnteredOpp.map((mon) => ({
+          mon,
+          side: 'guest' as const,
+          speed: computeEffectiveSpeed(mon, activeField, false, cloudNineNow),
+          tie: Math.random(),
+        })),
+      ];
+      const isTR = Boolean(activeField.trickRoom && activeField.trickRoom > 0);
+      entrants.sort((a, b) => {
+        const diff = isTR ? a.speed - b.speed : b.speed - a.speed;
+        return diff !== 0 ? diff : a.tie - b.tie;
+      });
+      for (const e of entrants) {
+        activeField = checkEntranceAbilities(
+          e.mon,
+          activeField,
+          pushLog,
+          e.side === 'host' ? allActiveOpp : allActiveMy,
+          e.side === 'host' ? allActiveMy : allActiveOpp
+        );
+      }
+    }
 
     // 6. Check Win / Loss condition immediately
     let turnWinner: string | null = null;

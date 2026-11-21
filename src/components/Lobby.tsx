@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import type { BattleFormat, CustomPokemon, PlayerTeam } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
+import { HELD_ITEMS } from '../data/items';
 import { peerManager } from '../network/peerManager';
-import { Swords, Copy, Check, Sparkles, ArrowLeft, Dices, Crown, Radio, Bot, Zap, Wrench, ClipboardPaste } from 'lucide-react';
+import { Swords, Copy, Check, Sparkles, Dices, Crown, Radio, Bot, Zap, Wrench, ClipboardPaste } from 'lucide-react';
 import { TypeBadge } from '../intro/TypeRing';
 import '../styles/arena-menus.css';
 
@@ -26,7 +27,6 @@ export const Lobby: React.FC<LobbyProps> = ({
   teams = [],
   activeTeamIdx = 0,
   onSelectTeamIdx,
-  onBackToMenu,
   onTeambuilder,
   onStartGame,
 }) => {
@@ -166,12 +166,9 @@ export const Lobby: React.FC<LobbyProps> = ({
       {/* Top Header */}
       <header className="arena-header-bar">
         <div className="arena-header-left">
-          <button className="arena-back-btn" onClick={onBackToMenu} title="Return to Main Menu">
-            <ArrowLeft size={16} /> Main Menu
-          </button>
           <div className="arena-title-wrap">
             <h1>Multiplayer Battle Lobby</h1>
-            <p>Direct WebRTC peer-to-peer cloud relay • Zero port-forwarding required</p>
+            <p>Regulation Set M-C · Direct WebRTC peer-to-peer room matchmaking</p>
           </div>
         </div>
 
@@ -282,7 +279,8 @@ export const Lobby: React.FC<LobbyProps> = ({
                 const spec = POKEMON_ROSTER.find((s) => s.id === mon.speciesId);
                 const types = spec?.types || ['Normal'];
                 const sprite = spec?.spriteUrl || `https://play.pokemonshowdown.com/sprites/gen5/${mon.speciesId}.png`;
-                const itemClean = mon.item && mon.item !== 'none' ? mon.item.replace(/_/g, ' ') : 'No item';
+                const itemObj = HELD_ITEMS.find((i) => i.id === mon.item);
+                const itemClean = mon.item && mon.item !== 'none' ? (itemObj?.name || mon.item.replace(/_/g, ' ')) : 'No item';
 
                 return (
                   <div key={mon.id} className="mon-slot-card">
@@ -348,7 +346,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   <div className="mp-input-row">
                     <input
                       type="text"
-                      placeholder="CHAMP-XXXX or Custom"
+                      placeholder="CHAMP-XXXX"
                       value={customHostCode}
                       onChange={(e) => setCustomHostCode(e.target.value.toUpperCase())}
                       className="mp-input"

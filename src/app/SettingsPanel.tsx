@@ -1,11 +1,25 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { Play } from 'lucide-react';
 import { useAppStore, SETTING_PRESETS } from './store';
-import type { Settings } from './store';
+import type { IntroMode, Settings } from './store';
 import { Slider, Toggle, Segmented } from './controls';
 
 type Page = 'Audio' | 'Graphics' | 'Gameplay';
 const PAGES: Page[] = ['Audio', 'Graphics', 'Gameplay'];
+
+type IntroStyleLabel = 'Cinematic' | 'Fast' | 'Skip';
+const INTRO_STYLE_OPTIONS: IntroStyleLabel[] = ['Cinematic', 'Fast', 'Skip'];
+const INTRO_MODE_TO_LABEL: Record<IntroMode, IntroStyleLabel> = {
+  cinematic: 'Cinematic',
+  fast: 'Fast',
+  skip: 'Skip',
+};
+const LABEL_TO_INTRO_MODE: Record<IntroStyleLabel, IntroMode> = {
+  Cinematic: 'cinematic',
+  Fast: 'fast',
+  Skip: 'skip',
+};
 
 const Row: React.FC<{ title: string; desc?: string; children: React.ReactNode }> = ({ title, desc, children }) => (
   <div className="set-row">
@@ -20,6 +34,7 @@ export const SettingsPanel: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
   const setSetting = useAppStore((s) => s.setSetting);
   const loadPreset = useAppStore((s) => s.loadPreset);
+  const triggerReplayIntro = useAppStore((s) => s.triggerReplayIntro);
   const [page, setPage] = useState<Page>('Audio');
   const [preset, setPreset] = useState('Default');
 
@@ -78,6 +93,31 @@ export const SettingsPanel: React.FC = () => {
                       <Row title="Particle Quality" desc="Rain, snow, sand and move effects"><Segmented options={['Low', 'Medium', 'High'] as const} value={settings.particleQuality} onChange={set('particleQuality')} /></Row>
                       <Row title="Screen Shake"><Toggle checked={settings.screenShake} onChange={set('screenShake')} /></Row>
                       <Row title="Reduced Motion" desc="Minimise animations and transitions"><Toggle checked={settings.reducedMotion} onChange={set('reducedMotion')} /></Row>
+                      <Row title="Intro Style" desc="Opening broadcast sequence when launching the arena">
+                        <Segmented
+                          options={INTRO_STYLE_OPTIONS}
+                          value={INTRO_MODE_TO_LABEL[settings.introMode] ?? 'Cinematic'}
+                          onChange={(label) => setSetting('introMode', LABEL_TO_INTRO_MODE[label])}
+                        />
+                      </Row>
+                      <Row title="Opening Broadcast" desc="Re-experience the full 4-act Zenith stadium intro">
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          onClick={triggerReplayIntro}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '0.62rem 1.15rem',
+                            fontSize: '0.86rem',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <Play size={14} fill="currentColor" aria-hidden="true" />
+                          <span>Replay Cinematic Intro</span>
+                        </button>
+                      </Row>
                     </>
                   )}
                   {page === 'Gameplay' && (

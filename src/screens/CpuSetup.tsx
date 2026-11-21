@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, Bot, Swords, Users, Shield, Zap, Play, Wrench } from 'lucide-react';
+import { Bot, Brain, Sparkles, Swords, Users, Shield, Zap, Play, Wrench, FileText, X } from 'lucide-react';
 import type { BattleFormat, CustomPokemon, PlayerTeam } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
+import { HELD_ITEMS } from '../data/items';
+import { MOVES_DATABASE } from '../data/moves';
 import { TypeBadge } from '../intro/TypeRing';
+import { useAppStore } from '../app/store';
+import { CPU_ARCHETYPES } from '../engine/cpuAi';
 import '../styles/arena-menus.css';
 
 interface CpuSetupProps {
@@ -23,11 +27,27 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
   teams = [],
   activeTeamIdx = 0,
   onSelectTeamIdx,
-  onBack,
   onTeambuilder,
   onStart,
 }) => {
   const [selectedFormat, setSelectedFormat] = useState<BattleFormat>(initialFormat);
+  const [showOtsModal, setShowOtsModal] = useState<boolean>(false);
+
+  const cpuArchetype = useAppStore((s) => s.cpuArchetype);
+  const cpuDifficulty = useAppStore((s) => s.cpuDifficulty);
+  const setCpuArchetype = useAppStore((s) => s.setCpuArchetype);
+  const setCpuDifficulty = useAppStore((s) => s.setCpuDifficulty);
+
+  const activeArchetype =
+    CPU_ARCHETYPES.find((a) => a.id === cpuArchetype) || CPU_ARCHETYPES[0];
+
+  const getSpeciesInfo = (speciesId: string) => {
+    const spec = POKEMON_ROSTER.find((s) => s.id === speciesId);
+    return {
+      name: spec?.name || speciesId,
+      sprite: spec?.spriteUrl || `https://play.pokemonshowdown.com/sprites/gen5/${speciesId}.png`,
+    };
+  };
 
   // Check Item Clause
   const itemCounts: Record<string, number> = {};
@@ -46,19 +66,14 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
       {/* Top Header */}
       <header className="arena-header-bar">
         <div className="arena-header-left">
-          {onBack && (
-            <button className="arena-back-btn" onClick={onBack} title="Return to Main Menu">
-              <ArrowLeft size={16} /> Main Menu
-            </button>
-          )}
           <div className="arena-title-wrap">
             <h1>CPU Battle Arena</h1>
-            <p>Simulate championship battles against AI bots with customized party teams</p>
+            <p>Regulation Set M-C · Simulate Singles or Official VGC Doubles matches</p>
           </div>
         </div>
 
-        <div className="arena-header-badge orange">
-          <Bot size={15} /> Solo Battle Simulator
+        <div className="arena-header-badge">
+          <Bot size={15} /> Regulation M-C Simulator
         </div>
       </header>
 
@@ -126,6 +141,68 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
             </div>
           </div>
 
+          {/* CPU Opponent Archetype & AI Difficulty Selector */}
+          <div className="cpu-ai-section">
+            <div className="cpu-ai-header">
+              <div className="cpu-ai-label">
+                <Brain size={14} /> CPU Opponent &amp; AI Mode
+              </div>
+              <div className="cpu-diff-toggle" role="group" aria-label="CPU AI Difficulty">
+                <button
+                  type="button"
+                  className={`cpu-diff-btn casual ${cpuDifficulty === 'casual' ? 'active' : ''}`}
+                  onClick={() => setCpuDifficulty('casual')}
+                  aria-pressed={cpuDifficulty === 'casual'}
+                >
+                  <Sparkles size={12} /> Casual
+                </button>
+                <button
+                  type="button"
+                  className={`cpu-diff-btn ${cpuDifficulty === 'smart' ? 'active' : ''}`}
+                  onClick={() => setCpuDifficulty('smart')}
+                  aria-pressed={cpuDifficulty === 'smart'}
+                >
+                  <Brain size={12} /> Smart Meta AI
+                </button>
+              </div>
+            </div>
+
+            <div className="cpu-archetype-grid">
+              {CPU_ARCHETYPES.map((arch) => {
+                const isSelected = arch.id === cpuArchetype;
+                return (
+                  <button
+                    key={arch.id}
+                    type="button"
+                    className={`cpu-arch-card ${isSelected ? 'active' : ''}`}
+                    onClick={() => setCpuArchetype(arch.id)}
+                    aria-pressed={isSelected}
+                  >
+                    <div className="cpu-arch-top">
+                      <span className="cpu-arch-badge">{arch.badge}</span>
+                      <div className="cpu-arch-mini-lead">
+                        {arch.speciesIds.slice(0, 3).map((spId) => {
+                          const info = getSpeciesInfo(spId);
+                          return (
+                            <img
+                              key={spId}
+                              src={info.sprite}
+                              alt={info.name}
+                              title={info.name}
+                              draggable={false}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="cpu-arch-name">{arch.name}</div>
+                    <div className="cpu-arch-tagline">{arch.tagline}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Rules Strip */}
           <div style={{ marginTop: 'auto' }}>
             <div style={{ fontSize: '12px', fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '8px' }}>
@@ -138,7 +215,7 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
               <div className="rule-chip highlight">
                 {selectedFormat === 'Singles' ? 'Bring 6, Pick 3' : 'Bring 6, Pick 4'}
               </div>
-              <div className="rule-chip">Random AI Move Engine</div>
+              <div className="rule-chip">Regulation M-C Ruleset</div>
             </div>
           </div>
         </motion.div>
@@ -166,6 +243,14 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
                   ))}
                 </select>
               )}
+              <button
+                type="button"
+                className="team-edit-shortcut"
+                onClick={() => setShowOtsModal(true)}
+                title="View Open Team Sheet (Regulation M-C)"
+              >
+                <FileText size={12} /> Team Sheet
+              </button>
               {onTeambuilder && (
                 <button
                   type="button"
@@ -186,7 +271,8 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
                 const spec = POKEMON_ROSTER.find((s) => s.id === mon.speciesId);
                 const types = spec?.types || ['Normal'];
                 const sprite = spec?.spriteUrl || `https://play.pokemonshowdown.com/sprites/gen5/${mon.speciesId}.png`;
-                const itemClean = mon.item && mon.item !== 'none' ? mon.item.replace(/_/g, ' ') : 'No item';
+                const itemObj = HELD_ITEMS.find((i) => i.id === mon.item);
+                const itemClean = mon.item && mon.item !== 'none' ? (itemObj?.name || mon.item.replace(/_/g, ' ')) : 'No item';
 
                 return (
                   <div key={mon.id} className="mon-slot-card">
@@ -225,19 +311,34 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
             )}
           </div>
 
-          {/* CPU Opponent Box */}
-          <div className="opponent-preview-box">
-            <div className="opponent-preview-left">
-              <div className="opponent-avatar">🤖</div>
-              <div>
-                <h4>Zenith AI Champion Bot</h4>
-                <p>Autonomous bot with randomized competitive tier roster</p>
+          {/* CPU Opponent Preview Box */}
+          <div className="opponent-preview-box archetype-preview">
+            <div className="opponent-preview-header">
+              <div className="opponent-preview-left">
+                <div className="opponent-avatar">🤖</div>
+                <div>
+                  <h4>{activeArchetype.name}</h4>
+                  <p>{activeArchetype.tagline}</p>
+                </div>
+              </div>
+              <div className="opponent-meta-pills">
+                <span className="opponent-pill">{activeArchetype.badge}</span>
+                <span className={`opponent-pill ${cpuDifficulty === 'smart' ? 'smart' : 'casual'}`}>
+                  {cpuDifficulty === 'smart' ? 'Smart Meta AI' : 'Casual AI'}
+                </span>
               </div>
             </div>
-            <div className="opponent-balls">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="mystery-ball" title="Mystery Pokémon" />
-              ))}
+
+            <div className="opponent-sprite-strip">
+              {activeArchetype.speciesIds.map((spId) => {
+                const info = getSpeciesInfo(spId);
+                return (
+                  <div key={spId} className="opponent-mini-mon" title={info.name}>
+                    <img src={info.sprite} alt={info.name} draggable={false} />
+                    <span>{info.name}</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -251,6 +352,51 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
           </button>
         </motion.div>
       </div>
+
+      {/* Regulation M-C Open Team Sheet Modal */}
+      {showOtsModal && (
+        <div className="modal-overlay" onClick={() => setShowOtsModal(false)}>
+          <div className="modal-content animate-in" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '820px' }}>
+            <div className="modal-header">
+              <div>
+                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 900 }}>Open Team Sheet (OTS) · Regulation Set M-C</h3>
+                <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--z-muted)' }}>
+                  {teams[activeTeamIdx]?.name || 'Active Battle Party'} · Level 50 Auto-Scaled
+                </p>
+              </div>
+              <button className="btn-ghost" onClick={() => setShowOtsModal(false)}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
+              {team.slice(0, 6).map((mon) => {
+                const spec = POKEMON_ROSTER.find((s) => s.id === mon.speciesId);
+                const itemObj = HELD_ITEMS.find((i) => i.id === mon.item);
+                const itemName = mon.item && mon.item !== 'none' ? (itemObj?.name || mon.item) : 'No Item';
+                return (
+                  <div key={mon.id} style={{ padding: '12px 14px', borderRadius: '14px', background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                      <img src={spec?.spriteUrl} alt={mon.nickname} style={{ width: '44px', height: '44px', objectFit: 'contain' }} />
+                      <div>
+                        <div style={{ fontWeight: 800, fontSize: '14px' }}>{mon.nickname || spec?.name}</div>
+                        <div style={{ fontSize: '11px', color: '#38bdf8', fontWeight: 700 }}>{itemName}</div>
+                        <div style={{ fontSize: '11px', color: '#94a3b8' }}>Ability: {mon.ability} · {mon.nature}</div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                      {(mon.moves || []).slice(0, 4).map((mId) => (
+                        <span key={mId} style={{ fontSize: '11px', fontWeight: 700, padding: '3px 7px', borderRadius: '6px', background: 'rgba(255,255,255,0.05)', color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          • {MOVES_DATABASE[mId]?.name || mId}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -4,6 +4,9 @@ import { MessageSquare, ScrollText, Send, X, Sparkles, ArrowUp, ArrowDown } from
 import type { LogMeta } from '../engine/battleEngine';
 import { peerManager } from '../network/peerManager';
 
+let nextChatMsgSeq = 1;
+const createChatMsgId = () => `msg-${Date.now()}-${nextChatMsgSeq++}`;
+
 export interface ChatMessage {
   id: string;
   sender: string;
@@ -105,7 +108,7 @@ export const BattleSidebar: React.FC<BattleSidebarProps> = ({
 
   const sendQuickChat = (phrase: string) => {
     const newMsg: ChatMessage = {
-      id: `msg-${Date.now()}`,
+      id: createChatMsgId(),
       sender: 'You',
       isMe: true,
       text: phrase,

@@ -4,7 +4,8 @@ import '../styles/switchscreen.css';
 import type { ActivePokemonState, StatName } from '../types/pokemon';
 import { NATURES } from '../data/natures';
 import { HELD_ITEMS } from '../data/items';
-import { TYPE_COLORS, TypeBadge } from '../intro/TypeRing';
+import { TypeBadge } from '../intro/TypeRing';
+import { TYPE_COLORS } from '../data/typeColors';
 import { getSpriteUrls } from './types';
 
 interface Props {
@@ -113,7 +114,7 @@ export const SwitchScreen: React.FC<Props> = ({
                 </div>
               </div>
               <div className="ss-row-sprite">
-                <img src={getSpriteUrls(p.species.id).icon} alt="" onError={hide} />
+                <img src={getSpriteUrls(p.species.id, p.isMegaEvolved ? p.nickname : undefined).icon} alt="" onError={hide} />
                 <ItemIcon mon={p} className="ss-held" />
               </div>
             </button>
@@ -217,7 +218,7 @@ export const SwitchScreen: React.FC<Props> = ({
           const t = p.activeTypes ?? p.species.types;
           return (
             <div key={p.instanceId} className={`ss-opp-row ${revealed ? '' : 'hidden-mon'} ${revealed && p.currentHp <= 0 ? 'fainted' : ''}`}>
-              <img className="ss-opp-sprite" src={getSpriteUrls(p.species.id).icon} alt="" onError={hide} />
+              <img className="ss-opp-sprite" src={getSpriteUrls(p.species.id, p.isMegaEvolved ? p.nickname : undefined).icon} alt="" onError={hide} />
               <div className="ss-opp-mid">
                 {revealed && (
                   <>

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+export type IntroMode = 'cinematic' | 'fast' | 'skip';
+
 export interface Settings {
   masterVolume: number; // 0-100
   musicVolume: number;
@@ -15,6 +17,7 @@ export interface Settings {
   cpuTimer: boolean;
   showDamagePercent: boolean;
   arenaTheme: 'Random' | 'Cyber Arena' | 'Volcano Colosseum' | 'Aurora Glacier' | 'Celestial Temple' | 'Emerald Grove';
+  introMode: IntroMode;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -31,6 +34,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cpuTimer: true,
   showDamagePercent: true,
   arenaTheme: 'Random',
+  introMode: 'cinematic',
 };
 
 export const SETTING_PRESETS: Record<string, Settings> = {
@@ -41,12 +45,14 @@ export const SETTING_PRESETS: Record<string, Settings> = {
     screenShake: false,
     animationSpeed: 'Fast',
     autoSkipAnimations: true,
+    introMode: 'fast',
   },
   Cinematic: {
     ...DEFAULT_SETTINGS,
     animationSpeed: 'Slow',
     particleQuality: 'High',
     textSpeed: 'Slow',
+    introMode: 'cinematic',
   },
 };
 
@@ -76,6 +82,9 @@ export type Screen =
   | 'PROFILE'
   | 'BATTLE';
 
+export type CpuArchetype = 'balanced' | 'rain' | 'trick_room' | 'mega_offense';
+export type CpuDifficulty = 'casual' | 'smart';
+
 interface AppStore {
   settings: Settings;
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
@@ -86,9 +95,16 @@ interface AppStore {
   setAvatar: (a: string) => void;
   recordMatch: (rec: Omit<MatchRecord, 'id' | 'date'>, usedSpecies: string[]) => void;
 
+  cpuArchetype: CpuArchetype;
+  cpuDifficulty: CpuDifficulty;
+  setCpuArchetype: (a: CpuArchetype) => void;
+  setCpuDifficulty: (d: CpuDifficulty) => void;
+
   // transient UI state (not persisted)
   introDone: boolean;
   setIntroDone: (v: boolean) => void;
+  replayIntroNonce: number;
+  triggerReplayIntro: () => void;
   settingsOpen: boolean;
   setSettingsOpen: (v: boolean) => void;
   musicOpen: boolean;
@@ -125,8 +141,20 @@ export const useAppStore = create<AppStore>()(
           };
         }),
 
+      cpuArchetype: 'balanced',
+      cpuDifficulty: 'smart',
+      setCpuArchetype: (cpuArchetype) => set({ cpuArchetype }),
+      setCpuDifficulty: (cpuDifficulty) => set({ cpuDifficulty }),
+
       introDone: false,
       setIntroDone: (introDone) => set({ introDone }),
+      replayIntroNonce: 0,
+      triggerReplayIntro: () =>
+        set((s) => ({
+          replayIntroNonce: s.replayIntroNonce + 1,
+          settingsOpen: false,
+          musicOpen: false,
+        })),
       settingsOpen: false,
       setSettingsOpen: (settingsOpen) => set({ settingsOpen, musicOpen: false }),
       musicOpen: false,
@@ -134,7 +162,23 @@ export const useAppStore = create<AppStore>()(
     }),
     {
       name: 'zenith-save',
-      partialize: (s) => ({ settings: s.settings, profile: s.profile }),
+      partialize: (s) => ({
+        settings: s.settings,
+        profile: s.profile,
+        cpuArchetype: s.cpuArchetype,
+        cpuDifficulty: s.cpuDifficulty,
+      }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<AppStore>;
+        return {
+          ...currentState,
+          ...persisted,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            ...(persisted.settings ?? {}),
+          },
+        };
+      },
     }
   )
 );

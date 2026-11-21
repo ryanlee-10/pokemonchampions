@@ -18,10 +18,12 @@ export const SLICING_MOVE_IDS = new Set<string>([
   'air_slash',
   'air_cutter',
   'cross_poison',
+  'razor_shell',
   'slash',
   'cut',
   'aerial_ace',
   'aqua_cutter',
+  'solar_blade',
   'ceaseless_edge'
 ]);
 
@@ -68,9 +70,12 @@ export const SOUND_MOVE_IDS = new Set<string>([
   'sparkling_aria',
   'sing',
   'roar',
+  'screech',
+  'metal_sound',
   'clanging_scales',
   'torch_song',
   'alluring_voice',
+  'disarming_voice',
   'psychic_noise'
 ]);
 
@@ -79,22 +84,47 @@ export function isSoundMove(move: Move): boolean {
 }
 
 /**
+ * Moves classified as "Aura" or "Pulse" moves (boosted by 50% under Mega Launcher).
+ */
+export const PULSE_MOVE_IDS = new Set<string>([
+  'water_pulse',
+  'dark_pulse',
+  'aura_sphere',
+  'dragon_pulse',
+  'origin_pulse',
+  'terrain_pulse',
+  'heal_pulse'
+]);
+
+export function isPulseMove(move: Move): boolean {
+  return PULSE_MOVE_IDS.has(move.id);
+}
+
+/**
  * Non-contact physical moves.
  * In Gen 9, almost all Physical moves make contact except these prominent exceptions.
  */
 export const NON_CONTACT_PHYSICAL_MOVE_IDS = new Set<string>([
   'earthquake',
+  'bulldoze',
   'rock_slide',
   'stone_edge',
+  'rock_tomb',
+  'smack_down',
   'high_horsepower',
   'dragon_darts',
   'scale_shot',
   'water_shuriken',
   'icicle_spear',
+  'icicle_crash',
   'pin_missile',
   'bone_rush',
   'bullet_seed',
+  'seed_bomb',
   'rock_blast',
+  'explosion',
+  'razor_shell',
+  'aqua_cutter',
   'thousand_arrows',
   'thousand_waves'
 ]);

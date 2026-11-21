@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { TYPE_COLORS } from './TypeRing';
+import { TYPE_COLORS } from '../data/typeColors';
 import './PreMenuBg.css';
 
 const COLORS = Object.values(TYPE_COLORS);

@@ -5,7 +5,7 @@ import { HELD_ITEMS } from '../data/items';
 import { NATURES } from '../data/natures';
 import { sanitizePokemonMoves } from './sanitizePokemon';
 
-/** Export a single Pokémon to standard Pokémon Showdown paste format */
+/** Export a single Pokémon to standard Pokémon Showdown / Champions Pokepaste format */
 export function exportToShowdown(pkmn: CustomPokemon): string {
   const species = POKEMON_ROSTER.find((s) => s.id === pkmn.speciesId);
   if (!species) return '';
@@ -14,8 +14,9 @@ export function exportToShowdown(pkmn: CustomPokemon): string {
   const itemName = heldItemObj && heldItemObj.id !== 'none' ? heldItemObj.name : undefined;
 
   let text = species.name;
-  if (pkmn.nickname && pkmn.nickname.trim() !== '' && pkmn.nickname !== species.name) {
-    text = `${pkmn.nickname} (${species.name})`;
+  const trimmedNick = pkmn.nickname?.trim();
+  if (trimmedNick && trimmedNick !== species.name) {
+    text = `${trimmedNick} (${species.name})`;
   }
   if (itemName) {
     text += ` @ ${itemName}`;
@@ -25,18 +26,19 @@ export function exportToShowdown(pkmn: CustomPokemon): string {
   text += `Ability: ${pkmn.ability || species.abilities[0]}\n`;
   text += `Level: ${pkmn.level || 50}\n`;
 
+  const evs = pkmn.evs || { hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 };
   const evParts: string[] = [];
-  if (pkmn.evs.hp) evParts.push(`${pkmn.evs.hp} HP`);
-  if (pkmn.evs.attack) evParts.push(`${pkmn.evs.attack} Atk`);
-  if (pkmn.evs.defense) evParts.push(`${pkmn.evs.defense} Def`);
-  if (pkmn.evs.spAtk) evParts.push(`${pkmn.evs.spAtk} SpA`);
-  if (pkmn.evs.spDef) evParts.push(`${pkmn.evs.spDef} SpD`);
-  if (pkmn.evs.speed) evParts.push(`${pkmn.evs.speed} Spe`);
+  if (evs.hp) evParts.push(`${evs.hp} HP`);
+  if (evs.attack) evParts.push(`${evs.attack} Atk`);
+  if (evs.defense) evParts.push(`${evs.defense} Def`);
+  if (evs.spAtk) evParts.push(`${evs.spAtk} SpA`);
+  if (evs.spDef) evParts.push(`${evs.spDef} SpD`);
+  if (evs.speed) evParts.push(`${evs.speed} Spe`);
   if (evParts.length > 0) text += `EVs: ${evParts.join(' / ')}\n`;
 
   text += `${pkmn.nature || 'Adamant'} Nature\n`;
 
-  for (const moveId of pkmn.moves) {
+  for (const moveId of pkmn.moves || []) {
     const move = MOVES_DATABASE[moveId];
     if (move) text += `- ${move.name}\n`;
   }
@@ -44,12 +46,129 @@ export function exportToShowdown(pkmn: CustomPokemon): string {
   return text.trim();
 }
 
-/** Export an entire team to standard Pokémon Showdown paste format */
+/** Export an entire team to standard Pokémon Showdown / Champions Pokepaste format */
 export function exportTeamToShowdown(team: CustomPokemon[]): string {
   return team
     .map(exportToShowdown)
     .filter(Boolean)
     .join('\n\n');
+}
+
+export interface RegMCTeamValidation {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+const REG_MC_STAT_LABELS: { key: keyof StatBlock; label: string }[] = [
+  { key: 'hp', label: 'HP' },
+  { key: 'attack', label: 'Atk' },
+  { key: 'defense', label: 'Def' },
+  { key: 'spAtk', label: 'SpA' },
+  { key: 'spDef', label: 'SpD' },
+  { key: 'speed', label: 'Spe' },
+];
+
+/**
+ * Validates a team against Pokémon Champions Regulation Set M-C rules:
+ * - Team size: 4–6 for Doubles, 3–6 for Singles (max 6)
+ * - Species Clause: no duplicate speciesId
+ * - Item Clause: no duplicate held items (ignoring 'none')
+ * - SP Cap: each stat 0–32 SP, total <= 66 SP per Pokémon
+ * - Mega Stone count warning: >1 Mega Stone reminds player only 1 Mega Evolution per battle is allowed
+ */
+export function validateRegMCTeam(
+  team: CustomPokemon[],
+  format?: 'Doubles' | 'Singles'
+): RegMCTeamValidation {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  // 1. Team Size
+  if (team.length > 6) {
+    errors.push(`Team Size: ${team.length} Pokémon (maximum 6 allowed).`);
+  } else if (format === 'Doubles') {
+    if (team.length < 4) {
+      errors.push(`Team Size: Doubles requires 4–6 Pokémon (currently ${team.length}).`);
+    }
+  } else if (format === 'Singles') {
+    if (team.length < 3) {
+      errors.push(`Team Size: Singles requires 3–6 Pokémon (currently ${team.length}).`);
+    }
+  } else {
+    if (team.length < 3) {
+      errors.push(`Team Size: Need at least 3 for Singles or 4 for Doubles (currently ${team.length}).`);
+    } else if (team.length === 3) {
+      warnings.push('Team Size: 3 Pokémon is legal for Singles only (Doubles requires 4–6).');
+    }
+  }
+
+  // 2. Species Clause
+  const speciesCounts = new Map<string, number>();
+  // 3. Item Clause
+  const itemCounts = new Map<string, number>();
+  // 5. Mega Stone count
+  let megaStoneCount = 0;
+
+  for (const mon of team) {
+    speciesCounts.set(mon.speciesId, (speciesCounts.get(mon.speciesId) || 0) + 1);
+
+    const spec = POKEMON_ROSTER.find((s) => s.id === mon.speciesId);
+    const monLabel = mon.nickname?.trim() || spec?.name || mon.speciesId;
+
+    if (mon.item && mon.item !== 'none') {
+      itemCounts.set(mon.item, (itemCounts.get(mon.item) || 0) + 1);
+      const itemObj = HELD_ITEMS.find((i) => i.id === mon.item);
+      const matchesSpeciesMega = spec?.megaForm
+        ? (Array.isArray(spec.megaForm) ? spec.megaForm : [spec.megaForm]).some(
+            (f) => f.megaStoneId === mon.item
+          )
+        : false;
+      if (itemObj?.isMegaStone || matchesSpeciesMega) {
+        megaStoneCount++;
+      }
+    }
+
+    // 4. SP Cap (0-32 per stat, <= 66 total)
+    const evs = mon.evs || { hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 };
+    let totalSp = 0;
+    for (const { key, label } of REG_MC_STAT_LABELS) {
+      const val = evs[key] ?? 0;
+      if (!Number.isFinite(val) || val < 0 || val > 32) {
+        errors.push(`SP Cap: ${monLabel}'s ${label} SP (${val}) must be between 0 and 32.`);
+      }
+      totalSp += Number.isFinite(val) ? val : 0;
+    }
+    if (totalSp > 66) {
+      errors.push(`SP Cap: ${monLabel} has ${totalSp} total SP (max 66 SP).`);
+    }
+  }
+
+  for (const [speciesId, count] of speciesCounts.entries()) {
+    if (count > 1) {
+      const specName = POKEMON_ROSTER.find((s) => s.id === speciesId)?.name || speciesId;
+      errors.push(`Species Clause: Duplicate ${specName} (${count}×).`);
+    }
+  }
+
+  for (const [itemId, count] of itemCounts.entries()) {
+    if (count > 1) {
+      const itemName = HELD_ITEMS.find((i) => i.id === itemId)?.name || itemId;
+      errors.push(`Item Clause: Duplicate ${itemName} (${count}×).`);
+    }
+  }
+
+  if (megaStoneCount > 1) {
+    warnings.push(
+      `${megaStoneCount} Mega Stones equipped — only 1 Mega Evolution is allowed per battle.`
+    );
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+  };
 }
 
 /** Result of parsing Pokémon Showdown paste */
@@ -118,6 +237,12 @@ const DISALLOWED_ITEMS = new Set([
   'boosterenergy',
   'covertcloak',
 ]);
+
+// Regulation Set M-C (v1.2.0) species-specific move removals
+const REG_MC_BANNED_SPECIES_MOVES: Record<string, Set<string>> = {
+  archaludon: new Set(['mirrorcoat', 'metalburst']),
+  politoed: new Set(['pound']),
+};
 
 const moveMap = new Map<string, typeof MOVES_DATABASE[string]>();
 Object.entries(MOVES_DATABASE).forEach(([id, mv]) => {
@@ -287,7 +412,12 @@ export function parseShowdownText(text: string): ParseShowdownResult {
       // Moves: "- Move Name"
       if (line.startsWith('-')) {
         const rawMoveName = line.replace(/^-\s*/, '').trim();
-        const foundMove = moveMap.get(toKey(rawMoveName));
+        const moveKey = toKey(rawMoveName);
+        if (REG_MC_BANNED_SPECIES_MOVES[matchedSpecies.id]?.has(moveKey)) {
+          warnings.push(`${matchedSpecies.name}: '${rawMoveName}' is banned on ${matchedSpecies.name} in Regulation M-C.`);
+          continue;
+        }
+        const foundMove = moveMap.get(moveKey);
         if (foundMove) {
           if (!parsedMoves.includes(foundMove.id)) {
             parsedMoves.push(foundMove.id);

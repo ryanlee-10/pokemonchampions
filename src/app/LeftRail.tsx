@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { useAppStore } from './store';
 import type { Screen } from './store';
 import {
@@ -32,18 +32,40 @@ export const LeftRail: React.FC<Props> = ({ screen, onNavigate }) => {
   const setMusicOpen = useAppStore((s) => s.setMusicOpen);
   const settingsOpen = useAppStore((s) => s.settingsOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const storeReduced = useAppStore((s) => s.settings.reducedMotion);
+  const osReduced = useReducedMotion();
+  const reduced = Boolean(osReduced || storeReduced);
 
   const renderBtn = (item: RailItem, active: boolean, onClick: () => void) => (
     <button
       key={item.id}
+      type="button"
       id={`rail-${item.id}`}
       className={`rail-btn ${active ? 'active' : ''}`}
       onClick={onClick}
       aria-label={item.label}
+      aria-current={active ? 'page' : undefined}
     >
-      {active && <motion.span layoutId="rail-pill" className="rail-pill" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
-      <item.icon size={22} className="rail-icon" />
-      <span className="rail-tip">{item.label}</span>
+      {active && (
+        <motion.span
+          layoutId="rail-pill"
+          className="rail-pill"
+          transition={
+            reduced
+              ? { duration: 0.01 }
+              : { type: 'spring', stiffness: 440, damping: 32, mass: 0.85 }
+          }
+        />
+      )}
+      <motion.span
+        className="rail-icon-wrap"
+        whileHover={reduced ? undefined : { scale: 1.08 }}
+        whileTap={reduced ? undefined : { scale: 0.92 }}
+        transition={{ type: 'spring', stiffness: 480, damping: 26 }}
+      >
+        <item.icon size={22} className="rail-icon" />
+      </motion.span>
+      <span className="rail-tip" aria-hidden>{item.label}</span>
     </button>
   );
 

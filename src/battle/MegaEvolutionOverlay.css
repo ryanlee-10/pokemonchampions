@@ -1,0 +1,880 @@
+/* ============================================================
+   Custom Mega Evolution Cinematic Overlay (3-Beat Choreography)
+   Non-blocking, GPU-accelerated, deterministic, speed-scaled
+   ============================================================ */
+
+.meo-root {
+  --meo-dur: 1550ms;
+  --meo-c1: #38bdf8;
+  --meo-c2: #a855f7;
+  --meo-c3: #facc15;
+  position: absolute;
+  inset: 0;
+  z-index: 95;
+  pointer-events: none;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display, 'Outfit', sans-serif);
+}
+
+/* ---------- Backdrop & Side Spotlight ---------- */
+.meo-backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 70% 60% at 50% 48%,
+      color-mix(in srgb, var(--meo-c1) 24%, rgba(6, 9, 24, 0.78)) 0%,
+      rgba(4, 6, 18, 0.88) 65%,
+      rgba(2, 4, 12, 0.94) 100%
+    );
+  animation: meo-backdrop-life var(--meo-dur) ease-in-out both;
+}
+
+.meo-vignette {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--meo-c2) 22%, transparent) 0%,
+    transparent 38%,
+    transparent 62%,
+    color-mix(in srgb, var(--meo-c1) 22%, transparent) 100%
+  );
+  animation: meo-backdrop-life var(--meo-dur) ease-in-out both;
+}
+
+.meo-side-player .meo-vignette {
+  box-shadow: inset 0 0 110px rgba(56, 189, 248, 0.28);
+}
+
+.meo-side-opp .meo-vignette {
+  box-shadow: inset 0 0 110px rgba(244, 63, 94, 0.3);
+}
+
+@keyframes meo-backdrop-life {
+  0% { opacity: 0; }
+  8% { opacity: 1; }
+  84% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ---------- Beat 1: Mega Stone Resonance Banner ---------- */
+.meo-stone-banner {
+  position: absolute;
+  top: clamp(22px, 6vh, 56px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 18px 7px 12px;
+  border-radius: 999px;
+  background: rgba(8, 12, 30, 0.86);
+  border: 1.5px solid color-mix(in srgb, var(--meo-c1) 70%, #ffffff 30%);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.65),
+    0 0 22px color-mix(in srgb, var(--meo-c1) 55%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  white-space: nowrap;
+  z-index: 6;
+  animation: meo-stone-banner-life var(--meo-dur) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.meo-stone-orb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, var(--meo-c1), var(--meo-c2), var(--meo-c3), var(--meo-c1));
+  box-shadow: 0 0 12px var(--meo-c1), inset 0 0 4px #ffffff;
+  flex-shrink: 0;
+  animation: meo-spin-fast calc(var(--meo-dur) * 0.6) linear infinite;
+}
+
+.meo-stone-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: rgba(226, 232, 240, 0.82);
+}
+
+.meo-stone-divider {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.meo-stone-name {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffffff;
+  text-shadow: 0 0 12px var(--meo-c1);
+}
+
+@keyframes meo-stone-banner-life {
+  0% { opacity: 0; transform: translate(-50%, -16px) scale(0.92); }
+  8% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  40% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  48% { opacity: 0; transform: translate(-50%, -10px) scale(0.96); }
+  100% { opacity: 0; transform: translate(-50%, -10px) scale(0.96); }
+}
+
+/* ---------- Center Stage Anchor ---------- */
+.meo-center-stage {
+  position: relative;
+  width: min(92vw, 680px);
+  height: min(76vh, 460px);
+  display: grid;
+  place-items: center;
+}
+
+/* ---------- Converging Energy Ribbons ---------- */
+.meo-ribbons {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 0;
+  height: 0;
+  z-index: 2;
+}
+
+.meo-ribbon {
+  position: absolute;
+  left: 0;
+  top: -2px;
+  width: var(--len, 210px);
+  height: 4px;
+  border-radius: 999px;
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, #ffffff 0%, var(--meo-c1) 45%, var(--meo-c2) 78%, transparent 100%);
+  box-shadow: 0 0 12px var(--meo-c1);
+  animation: meo-ribbon-pull var(--meo-dur) cubic-bezier(0.3, 0, 0.2, 1) both;
+  animation-delay: calc(var(--meo-dur) * var(--d, 0));
+}
+
+@keyframes meo-ribbon-pull {
+  0% { opacity: 0; transform: rotate(var(--ang)) translateX(220px) scaleX(0.35); }
+  12% { opacity: 1; transform: rotate(var(--ang)) translateX(130px) scaleX(1.1); }
+  34% { opacity: 0.95; transform: rotate(var(--ang)) translateX(14px) scaleX(0.45); }
+  40% { opacity: 0; transform: rotate(var(--ang)) translateX(0) scaleX(0.1); }
+  100% { opacity: 0; transform: rotate(var(--ang)) translateX(0) scaleX(0.1); }
+}
+
+/* ---------- Beat 1: Resonance Core & Energy Cocoon ---------- */
+.meo-resonance-core {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 210px;
+  height: 210px;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  z-index: 3;
+  animation: meo-resonance-life var(--meo-dur) ease-in-out both;
+}
+
+.meo-cocoon-glow {
+  position: absolute;
+  inset: -16px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.95) 0%,
+    color-mix(in srgb, var(--meo-c1) 82%, transparent) 38%,
+    color-mix(in srgb, var(--meo-c2) 55%, transparent) 66%,
+    transparent 82%
+  );
+  animation: meo-cocoon-pulse var(--meo-dur) ease-in-out both;
+}
+
+.meo-cocoon-shell {
+  position: absolute;
+  inset: 22px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 0 28px var(--meo-c1),
+    0 0 56px var(--meo-c2),
+    inset 0 0 32px rgba(255, 255, 255, 0.8);
+  background: radial-gradient(circle at 38% 34%, #ffffff 0%, color-mix(in srgb, var(--meo-c3) 65%, transparent) 52%, color-mix(in srgb, var(--meo-c1) 70%, transparent) 100%);
+  animation: meo-cocoon-tighten var(--meo-dur) cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+.meo-emblem-wrap {
+  position: relative;
+  width: 176px;
+  height: 176px;
+  z-index: 2;
+  filter: drop-shadow(0 0 18px var(--meo-c1)) drop-shadow(0 0 34px var(--meo-c2));
+  animation: meo-emblem-spin var(--meo-dur) cubic-bezier(0.25, 0.8, 0.3, 1) both;
+}
+
+.meo-helix-svg,
+.meo-zprism-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.meo-cracks-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 8px var(--meo-c3)) drop-shadow(0 0 16px #ffffff);
+  animation: meo-cracks-flash var(--meo-dur) ease-out both;
+}
+
+@keyframes meo-resonance-life {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.45); }
+  10% { opacity: 1; transform: translate(-50%, -50%) scale(1.04); }
+  32% { opacity: 1; transform: translate(-50%, -50%) scale(0.92); }
+  39% { opacity: 1; transform: translate(-50%, -50%) scale(1.18); }
+  44% { opacity: 0; transform: translate(-50%, -50%) scale(1.55); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.55); }
+}
+
+@keyframes meo-cocoon-pulse {
+  0% { opacity: 0; transform: scale(0.4); }
+  14% { opacity: 0.7; transform: scale(0.95); }
+  34% { opacity: 1; transform: scale(1.12); }
+  41% { opacity: 0; transform: scale(1.5); }
+  100% { opacity: 0; }
+}
+
+@keyframes meo-cocoon-tighten {
+  0% { opacity: 0; transform: scale(1.3); }
+  16% { opacity: 0.4; transform: scale(1.05); }
+  32% { opacity: 0.96; transform: scale(0.76); }
+  38% { opacity: 1; transform: scale(0.88); }
+  43% { opacity: 0; transform: scale(1.65); }
+  100% { opacity: 0; }
+}
+
+@keyframes meo-emblem-spin {
+  0% { transform: rotate(-45deg) scale(0.6); opacity: 0; }
+  12% { transform: rotate(25deg) scale(1); opacity: 1; }
+  36% { transform: rotate(310deg) scale(0.84); opacity: 1; }
+  43% { transform: rotate(410deg) scale(1.35); opacity: 0; }
+  100% { opacity: 0; }
+}
+
+@keyframes meo-cracks-flash {
+  0%, 28% { opacity: 0; transform: scale(0.75); }
+  34% { opacity: 1; transform: scale(1); }
+  40% { opacity: 1; transform: scale(1.16); }
+  45% { opacity: 0; transform: scale(1.38); }
+  100% { opacity: 0; }
+}
+
+@keyframes meo-spin-fast {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ---------- Beat 2: Core Shatter Flash ---------- */
+.meo-shatter-flash {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 340px;
+  height: 340px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    #ffffff 0%,
+    color-mix(in srgb, var(--meo-c3) 82%, transparent) 28%,
+    color-mix(in srgb, var(--meo-c1) 60%, transparent) 55%,
+    transparent 76%
+  );
+  z-index: 4;
+  animation: meo-shatter-bloom var(--meo-dur) ease-out both;
+}
+
+@keyframes meo-shatter-bloom {
+  0%, 36% { opacity: 0; transform: translate(-50%, -50%) scale(0.2); }
+  41% { opacity: 0.95; transform: translate(-50%, -50%) scale(1.45); }
+  52% { opacity: 0.5; transform: translate(-50%, -50%) scale(2.15); }
+  64%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(2.5); }
+}
+
+/* ---------- Beat 2: Theme Signature Bursts ---------- */
+.meo-burst {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 0;
+  height: 0;
+  z-index: 4;
+}
+
+/* --- Theme 1: Z-Mega (Diagonal Z-Rift + Chromatic Waves + Golden Prism Shards) --- */
+.meo-z-rift-svg {
+  position: absolute;
+  left: -300px;
+  top: -180px;
+  width: 600px;
+  height: 360px;
+  filter: drop-shadow(0 0 22px #f43f5e) drop-shadow(0 0 42px #facc15);
+  animation: meo-z-rift-life var(--meo-dur) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.meo-z-rift-outer,
+.meo-z-rift-core {
+  stroke-dasharray: 1400;
+  stroke-dashoffset: 1400;
+  animation: meo-z-rift-draw var(--meo-dur) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes meo-z-rift-draw {
+  0%, 36% { stroke-dashoffset: 1400; }
+  48% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: 0; }
+}
+
+@keyframes meo-z-rift-life {
+  0%, 36% { opacity: 0; transform: scale(0.84) rotate(-6deg); }
+  41% { opacity: 1; transform: scale(1.04) rotate(0deg); }
+  64% { opacity: 0.8; transform: scale(1.08) rotate(1deg); }
+  76%, 100% { opacity: 0; transform: scale(1.16) rotate(2deg); }
+}
+
+.meo-z-wave {
+  position: absolute;
+  left: -95px;
+  top: -95px;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  border: 4px solid #f43f5e;
+  box-shadow: 0 0 24px #f43f5e;
+  animation: meo-wave-expand var(--meo-dur) ease-out both;
+}
+
+.meo-z-wave-2 {
+  border-color: #8b5cf6;
+  box-shadow: 0 0 24px #8b5cf6;
+  animation-delay: calc(var(--meo-dur) * 0.03);
+}
+
+.meo-z-wave-3 {
+  border-color: #facc15;
+  box-shadow: 0 0 28px #facc15;
+  animation-delay: calc(var(--meo-dur) * 0.06);
+}
+
+.meo-z-shard {
+  position: absolute;
+  left: calc(var(--sz) * -0.5);
+  top: calc(var(--sz) * -0.5);
+  width: var(--sz);
+  height: var(--sz);
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+  background: linear-gradient(135deg, #fef9c3 0%, #facc15 48%, #f43f5e 100%);
+  filter: drop-shadow(0 0 10px rgba(250, 204, 21, 0.95));
+  animation: meo-shard-burst var(--meo-dur) cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--meo-dur) * var(--d, 0));
+}
+
+/* --- Theme 2: Flame-Dragon (Vortex Rings + Rising Embers) --- */
+.meo-flame-vortex {
+  position: absolute;
+  left: -130px;
+  top: -54px;
+  width: 260px;
+  height: 108px;
+  border-radius: 50%;
+  border: 4px solid var(--meo-c1);
+  box-shadow: 0 0 24px var(--meo-c1), inset 0 0 18px var(--meo-c3);
+  animation: meo-vortex-rise var(--meo-dur) ease-out both;
+}
+
+.meo-flame-vortex-2 {
+  left: -105px;
+  top: -42px;
+  width: 210px;
+  height: 84px;
+  border-color: var(--meo-c3);
+  animation-delay: calc(var(--meo-dur) * 0.04);
+}
+
+.meo-flame-vortex-3 {
+  left: -155px;
+  top: -66px;
+  width: 310px;
+  height: 132px;
+  border-color: var(--meo-c2);
+  animation-delay: calc(var(--meo-dur) * 0.07);
+}
+
+@keyframes meo-vortex-rise {
+  0%, 36% { opacity: 0; transform: translateY(48px) scale(0.35) rotate(-25deg); }
+  45% { opacity: 1; transform: translateY(0) scale(1.05) rotate(12deg); }
+  74%, 100% { opacity: 0; transform: translateY(-90px) scale(1.65) rotate(55deg); }
+}
+
+.meo-flame-ember {
+  position: absolute;
+  left: calc(var(--ex) - var(--sz) * 0.5);
+  top: 40px;
+  width: var(--sz);
+  height: calc(var(--sz) * 1.45);
+  border-radius: 50% 50% 42% 42% / 70% 70% 30% 30%;
+  background: radial-gradient(circle at 50% 35%, #ffffff 0%, var(--meo-c3) 38%, var(--meo-c1) 75%, transparent 100%);
+  filter: drop-shadow(0 0 10px var(--meo-c1));
+  animation: meo-ember-soar var(--meo-dur) ease-out both;
+  animation-delay: calc(var(--meo-dur) * var(--d, 0));
+}
+
+@keyframes meo-ember-soar {
+  0%, 37% { opacity: 0; transform: translateY(20px) scale(0.4); }
+  48% { opacity: 1; transform: translateY(calc(var(--ey) * 0.4)) scale(1.15); }
+  82%, 100% { opacity: 0; transform: translateY(var(--ey)) scale(0.45); }
+}
+
+/* --- Theme 3: Prism-Aura (Starburst + Geometric Crystal Shards) --- */
+.meo-prism-star-svg {
+  position: absolute;
+  left: -130px;
+  top: -130px;
+  width: 260px;
+  height: 260px;
+  filter: drop-shadow(0 0 18px var(--meo-c1)) drop-shadow(0 0 32px var(--meo-c2));
+  animation: meo-prism-star-bloom var(--meo-dur) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes meo-prism-star-bloom {
+  0%, 36% { opacity: 0; transform: scale(0.25) rotate(-35deg); }
+  45% { opacity: 1; transform: scale(1.15) rotate(12deg); }
+  74%, 100% { opacity: 0; transform: scale(1.85) rotate(68deg); }
+}
+
+.meo-prism-ring {
+  position: absolute;
+  left: -100px;
+  top: -100px;
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  border: 3px solid var(--meo-c1);
+  box-shadow: 0 0 24px var(--meo-c1), inset 0 0 18px var(--meo-c2);
+  animation: meo-wave-expand var(--meo-dur) ease-out both;
+}
+
+.meo-prism-ring-2 {
+  border-color: var(--meo-c2);
+  border-style: dashed;
+  animation-delay: calc(var(--meo-dur) * 0.04);
+}
+
+.meo-prism-shard {
+  position: absolute;
+  left: calc(var(--sz) * -0.5);
+  top: calc(var(--sz) * -0.5);
+  width: var(--sz);
+  height: calc(var(--sz) * 0.58);
+  clip-path: polygon(0 50%, 32% 0, 100% 50%, 32% 100%);
+  background: linear-gradient(90deg, #ffffff 0%, var(--meo-c1) 52%, var(--meo-c2) 100%);
+  filter: drop-shadow(0 0 10px var(--meo-c1));
+  animation: meo-shard-burst var(--meo-dur) cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--meo-dur) * var(--d, 0));
+}
+
+/* --- Theme 4: Storm-Tide (Hydro/Frost/Lightning Spirals + Surge Bolts) --- */
+.meo-storm-spiral {
+  position: absolute;
+  left: -110px;
+  top: -110px;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  border: 4px solid transparent;
+  border-top-color: var(--meo-c1);
+  border-right-color: var(--meo-c2);
+  box-shadow: 0 0 22px var(--meo-c1);
+  animation: meo-storm-spin-out var(--meo-dur) ease-out both;
+}
+
+.meo-storm-spiral-2 {
+  left: -86px;
+  top: -86px;
+  width: 172px;
+  height: 172px;
+  border-top-color: var(--meo-c3);
+  border-left-color: var(--meo-c1);
+  animation-delay: calc(var(--meo-dur) * 0.03);
+}
+
+.meo-storm-spiral-3 {
+  left: -136px;
+  top: -136px;
+  width: 272px;
+  height: 272px;
+  border-bottom-color: var(--meo-c2);
+  border-right-color: #ffffff;
+  animation-delay: calc(var(--meo-dur) * 0.06);
+}
+
+@keyframes meo-storm-spin-out {
+  0%, 36% { opacity: 0; transform: scale(0.3) rotate(0deg); }
+  46% { opacity: 1; transform: scale(1.05) rotate(140deg); }
+  74%, 100% { opacity: 0; transform: scale(1.9) rotate(320deg); }
+}
+
+.meo-storm-bolt {
+  position: absolute;
+  left: 0;
+  top: -14px;
+  width: 140px;
+  height: 28px;
+  transform-origin: 0 50%;
+  filter: drop-shadow(0 0 10px var(--meo-c1)) drop-shadow(0 0 18px var(--meo-c3));
+  animation: meo-bolt-arc var(--meo-dur) ease-out both;
+  animation-delay: calc(var(--meo-dur) * var(--d, 0));
+}
+
+@keyframes meo-bolt-arc {
+  0%, 37% { opacity: 0; transform: rotate(var(--ang)) translateX(20px) scaleX(0.2); }
+  44% { opacity: 1; transform: rotate(var(--ang)) translateX(52px) scaleX(1.1); }
+  68%, 100% { opacity: 0; transform: rotate(var(--ang)) translateX(130px) scaleX(0.75); }
+}
+
+/* --- Theme 5: Shadow-Strike (Kinetic Slashes + Shockwave) --- */
+.meo-shadow-wave {
+  position: absolute;
+  left: -105px;
+  top: -105px;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  border: 4px solid var(--meo-c1);
+  box-shadow: 0 0 26px var(--meo-c1), inset 0 0 20px var(--meo-c2);
+  animation: meo-wave-expand var(--meo-dur) ease-out both;
+}
+
+.meo-shadow-wave-2 {
+  border-color: var(--meo-c3);
+  animation-delay: calc(var(--meo-dur) * 0.04);
+}
+
+.meo-shadow-slash {
+  position: absolute;
+  left: -210px;
+  top: var(--oy, 0px);
+  width: 420px;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, var(--meo-c1) 25%, #ffffff 50%, var(--meo-c2) 75%, transparent 100%);
+  box-shadow: 0 0 16px var(--meo-c1);
+  animation: meo-slash-cut var(--meo-dur) cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--meo-dur) * var(--d, 0));
+}
+
+@keyframes meo-slash-cut {
+  0%, 36% { opacity: 0; transform: rotate(var(--ang)) scaleX(0); }
+  44% { opacity: 1; transform: rotate(var(--ang)) scaleX(1.06); }
+  66%, 100% { opacity: 0; transform: rotate(var(--ang)) scaleX(1.22); }
+}
+
+.meo-shadow-streak {
+  position: absolute;
+  left: 0;
+  top: -2px;
+  width: 54px;
+  height: 4px;
+  border-radius: 999px;
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, #ffffff, var(--meo-c1), transparent);
+  animation: meo-shard-burst var(--meo-dur) ease-out both;
+  animation-delay: calc(var(--meo-dur) * var(--d, 0));
+}
+
+/* Shared Burst Keyframes */
+@keyframes meo-wave-expand {
+  0%, 36% { opacity: 0; transform: scale(0.28); }
+  44% { opacity: 1; transform: scale(1.02); }
+  74%, 100% { opacity: 0; transform: scale(2.35); border-width: 1px; }
+}
+
+@keyframes meo-shard-burst {
+  0%, 37% { opacity: 0; transform: rotate(var(--ang)) translateX(18px) scale(0.4); }
+  46% { opacity: 1; transform: rotate(var(--ang)) translateX(calc(var(--dist) * 0.55)) scale(1.1); }
+  78%, 100% { opacity: 0; transform: rotate(var(--ang)) translateX(var(--dist)) scale(0.35); }
+}
+
+/* ---------- Beat 3: Mega Hero Reveal ---------- */
+.meo-hero-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  z-index: 6;
+}
+
+.meo-hero-aura {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  width: clamp(220px, 34vh, 320px);
+  height: clamp(220px, 34vh, 320px);
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--meo-c3) 55%, transparent) 0%,
+    color-mix(in srgb, var(--meo-c1) 48%, transparent) 42%,
+    color-mix(in srgb, var(--meo-c2) 22%, transparent) 68%,
+    transparent 80%
+  );
+  filter: blur(8px);
+  animation: meo-hero-aura-life var(--meo-dur) ease-out both;
+}
+
+@keyframes meo-hero-aura-life {
+  0%, 40% { opacity: 0; transform: translate(-50%, -50%) scale(0.4); }
+  52% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); }
+  84% { opacity: 0.92; transform: translate(-50%, -50%) scale(1.02); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.25); }
+}
+
+.meo-hero-sprite-wrap {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  animation: meo-hero-burst var(--meo-dur) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.meo-hero-sprite {
+  display: block;
+  height: clamp(160px, 30vh, 256px);
+  max-width: min(74vw, 310px);
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter:
+    drop-shadow(0 0 12px var(--meo-c1))
+    drop-shadow(0 0 26px var(--meo-c2))
+    drop-shadow(0 12px 24px rgba(0, 0, 0, 0.65));
+}
+
+@keyframes meo-hero-burst {
+  0%, 40% { opacity: 0; transform: scale(0.32) translateY(22px); filter: brightness(4) saturate(0.2); }
+  50% { opacity: 1; transform: scale(1.08) translateY(-6px); filter: brightness(1.45) saturate(1.15); }
+  58% { opacity: 1; transform: scale(1) translateY(0); filter: brightness(1) saturate(1); }
+  85% { opacity: 1; transform: scale(1.02) translateY(-2px); filter: brightness(1) saturate(1); }
+  100% { opacity: 0; transform: scale(0.92) translateY(10px); filter: brightness(1.2) saturate(1); }
+}
+
+.meo-hero-card {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  animation: meo-card-enter var(--meo-dur) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes meo-card-enter {
+  0%, 44% { opacity: 0; transform: translateY(22px) scale(0.9); }
+  54% { opacity: 1; transform: translateY(0) scale(1); }
+  85% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(10px) scale(0.96); }
+}
+
+.meo-nameplate {
+  transform: skewX(-12deg);
+  padding: 9px 26px;
+  border-radius: 12px;
+  background: linear-gradient(
+    120deg,
+    rgba(8, 12, 32, 0.94) 0%,
+    color-mix(in srgb, var(--meo-c1) 34%, rgba(12, 16, 40, 0.94)) 55%,
+    color-mix(in srgb, var(--meo-c2) 32%, rgba(8, 12, 32, 0.94)) 100%
+  );
+  border: 2px solid color-mix(in srgb, var(--meo-c1) 75%, #ffffff 25%);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.72),
+    0 0 28px color-mix(in srgb, var(--meo-c1) 55%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.meo-theme-z-mega .meo-nameplate {
+  border-color: #facc15;
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.78),
+    0 0 32px rgba(244, 63, 94, 0.7),
+    0 0 16px rgba(250, 204, 21, 0.65),
+    inset 0 1px 0 rgba(254, 249, 195, 0.45);
+}
+
+.meo-nameplate-inner {
+  transform: skewX(12deg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.meo-mega-kicker {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.24em;
+  color: var(--meo-c3);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--meo-c3) 70%, transparent);
+}
+
+.meo-name-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.meo-mon-name {
+  font-size: clamp(20px, 3vw, 30px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85), 0 0 18px var(--meo-c1);
+  white-space: nowrap;
+}
+
+.meo-type-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.meo-ability-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 16px;
+  border-radius: 999px;
+  background: rgba(6, 10, 26, 0.9);
+  border: 1.5px solid color-mix(in srgb, var(--meo-c2) 70%, #ffffff 30%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6), 0 0 16px color-mix(in srgb, var(--meo-c2) 45%, transparent);
+  white-space: nowrap;
+}
+
+.meo-ability-tag {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: var(--meo-c3);
+}
+
+.meo-ability-val {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+/* ---------- Reduced Motion: Crisp Instant Flash + Hero Reveal ---------- */
+.meo-root.meo-reduced .meo-resonance-core,
+.meo-root.meo-reduced .meo-stone-banner,
+.meo-root.meo-reduced .meo-ribbons,
+.meo-root.meo-reduced .meo-burst,
+html.reduce-motion .meo-root .meo-resonance-core,
+html.reduce-motion .meo-root .meo-stone-banner,
+html.reduce-motion .meo-root .meo-ribbons,
+html.reduce-motion .meo-root .meo-burst,
+.reduce-motion .meo-root .meo-resonance-core,
+.reduce-motion .meo-root .meo-stone-banner,
+.reduce-motion .meo-root .meo-ribbons,
+.reduce-motion .meo-root .meo-burst {
+  display: none;
+}
+
+.meo-root.meo-reduced .meo-shatter-flash,
+html.reduce-motion .meo-root .meo-shatter-flash,
+.reduce-motion .meo-root .meo-shatter-flash {
+  animation: meo-reduced-flash var(--meo-dur) ease-out both;
+}
+
+.meo-root.meo-reduced .meo-hero-sprite-wrap,
+.meo-root.meo-reduced .meo-hero-card,
+.meo-root.meo-reduced .meo-hero-aura,
+html.reduce-motion .meo-root .meo-hero-sprite-wrap,
+html.reduce-motion .meo-root .meo-hero-card,
+html.reduce-motion .meo-root .meo-hero-aura,
+.reduce-motion .meo-root .meo-hero-sprite-wrap,
+.reduce-motion .meo-root .meo-hero-card,
+.reduce-motion .meo-root .meo-hero-aura {
+  animation: meo-reduced-fade var(--meo-dur) ease-out both;
+}
+
+.meo-root.meo-reduced .meo-stone-orb,
+html.reduce-motion .meo-root .meo-stone-orb,
+.reduce-motion .meo-root .meo-stone-orb {
+  animation: none;
+}
+
+@keyframes meo-reduced-flash {
+  0% { opacity: 0.65; transform: translate(-50%, -50%) scale(1); }
+  35%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.1); }
+}
+
+@keyframes meo-reduced-fade {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meo-root .meo-resonance-core,
+  .meo-root .meo-stone-banner,
+  .meo-root .meo-ribbons,
+  .meo-root .meo-burst {
+    display: none;
+  }
+  .meo-root .meo-shatter-flash {
+    animation: meo-reduced-flash var(--meo-dur) ease-out both;
+  }
+  .meo-root .meo-hero-sprite-wrap,
+  .meo-root .meo-hero-card,
+  .meo-root .meo-hero-aura {
+    animation: meo-reduced-fade var(--meo-dur) ease-out both;
+  }
+  .meo-root .meo-stone-orb {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .meo-nameplate {
+    padding: 7px 16px;
+  }
+  .meo-mon-name {
+    font-size: 18px;
+  }
+  .meo-stone-banner {
+    padding: 5px 12px 5px 9px;
+    gap: 7px;
+  }
+  .meo-stone-label {
+    display: none;
+  }
+  .meo-stone-divider {
+    display: none;
+  }
+}

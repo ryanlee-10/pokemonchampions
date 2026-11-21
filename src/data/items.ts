@@ -14,8 +14,10 @@ export const HELD_ITEMS: HeldItem[] = [
   { id: 'drampanite', name: 'Drampanite', description: 'Allows Drampa to Mega Evolve in battle.', isMegaStone: true },
   { id: 'slowbronite', name: 'Slowbronite', description: 'Allows Slowbro to Mega Evolve in battle.', isMegaStone: true },
   { id: 'salamencite', name: 'Salamencite', description: 'Allows Salamence to Mega Evolve in battle.', isMegaStone: true },
-  { id: 'garchompite_z', name: 'Garchompite Z', description: 'Allows Garchomp to Mega Evolve in battle.', isMegaStone: true },
+  { id: 'garchompite', name: 'Garchompite', description: 'Allows Garchomp to Mega Evolve into Mega Garchomp in battle.', isMegaStone: true },
+  { id: 'garchompite_z', name: 'Garchompite Z', description: 'Allows Garchomp to Mega Evolve into Mega Garchomp Z in battle.', isMegaStone: true },
   { id: 'golisopodite', name: 'Golisopodite', description: 'Allows Golisopod to Mega Evolve in battle.', isMegaStone: true },
+  { id: 'lucarionite', name: 'Lucarionite', description: 'Allows Lucario to Mega Evolve into Mega Lucario in battle.', isMegaStone: true },
   { id: 'lucarionite_z', name: 'Lucarionite Z', description: 'Allows Lucario to Mega Evolve into Mega Lucario Z in battle.', isMegaStone: true },
   { id: 'floettite', name: 'Floettite', description: 'Allows Floette (Eternal Flower) to Mega Evolve in battle.', isMegaStone: true },
   { id: 'charizardite_x', name: 'Charizardite X', description: 'Allows Charizard to Mega Evolve into Mega Charizard X in battle.', isMegaStone: true },
@@ -39,6 +41,9 @@ export const HELD_ITEMS: HeldItem[] = [
   { id: 'staraptorite', name: 'Staraptorite', description: 'Allows Staraptor to Mega Evolve in battle.', isMegaStone: true },
   { id: 'froslassite', name: 'Froslassite', description: 'Allows Froslass to Mega Evolve in battle.', isMegaStone: true },
   { id: 'absolite_z', name: 'Absolite Z', description: 'Allows Absol to Mega Evolve into Mega Absol Z in battle.', isMegaStone: true },
+  { id: 'excadrillite', name: 'Excadrillite', description: 'Allows Excadrill to Mega Evolve into Mega Excadrill in battle.', isMegaStone: true },
+  { id: 'chandelurite', name: 'Chandelurite', description: 'Allows Chandelure to Mega Evolve into Mega Chandelure in battle.', isMegaStone: true },
+  { id: 'hawluchanite', name: 'Hawluchanite', description: 'Allows Hawlucha to Mega Evolve into Mega Hawlucha in battle.', isMegaStone: true },
 
   // --- OFFENSIVE & CHOICE ITEMS ---
   { id: 'focus_sash', name: 'Focus Sash', description: 'If at full HP, endures a single lethal attack with 1 HP.' },

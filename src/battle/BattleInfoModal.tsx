@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Clock, X } from 'lucide-react';
 import type { ActivePokemonState, BattleFieldConditions } from '../types/pokemon';
+import { HELD_ITEMS } from '../data/items';
 import { getSpriteUrls } from './types';
-import { TYPE_COLORS } from '../intro/TypeRing';
+import { TYPE_COLORS } from '../data/typeColors';
 import '../styles/battle-info-modal.css';
 
 export interface BattleInfoModalProps {
@@ -82,14 +83,8 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
   const [selectedSlotIndex, setSelectedSlotIndex] = useState<number>(0);
   const [selectedEffectId, setSelectedEffectId] = useState<string | null>(null);
 
-  // Keep selection valid when slots change
-  useEffect(() => {
-    if (selectedSide === 'player') {
-      if (selectedSlotIndex >= mySlots.length) setSelectedSlotIndex(0);
-    } else {
-      if (selectedSlotIndex >= oppSlots.length) setSelectedSlotIndex(0);
-    }
-  }, [mySlots, oppSlots, selectedSide, selectedSlotIndex]);
+  const sideSlots = selectedSide === 'player' ? mySlots : oppSlots;
+  const safeSlotIndex = selectedSlotIndex < sideSlots.length ? selectedSlotIndex : 0;
 
   // Handle keyboard navigation: L, R, ArrowLeft, ArrowRight, B, Escape
   useEffect(() => {
@@ -125,7 +120,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, selectedSide, selectedSlotIndex, mySlots.length, oppSlots.length, onClose]);
 
-  const activeSlot = selectedSide === 'player' ? mySlots[selectedSlotIndex] : oppSlots[selectedSlotIndex];
+  const activeSlot = sideSlots[safeSlotIndex];
   const activeMon = activeSlot?.mon;
 
   // Compile active effects based on field conditions and inspected Pokemon
@@ -264,17 +259,6 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
     return list;
   }, [activeMon, fieldConditions, selectedSide, mySide]);
 
-  // Default selection for effect
-  useEffect(() => {
-    if (activeEffects.length > 0) {
-      if (!selectedEffectId || !activeEffects.some(e => e.id === selectedEffectId)) {
-        setSelectedEffectId(activeEffects[0].id);
-      }
-    } else {
-      setSelectedEffectId(null);
-    }
-  }, [activeEffects, selectedEffectId]);
-
   if (!isOpen || !activeMon) return null;
 
   const selectedEffect = activeEffects.find(e => e.id === selectedEffectId) || activeEffects[0];
@@ -282,9 +266,12 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
   const hpPct = Math.max(0, Math.round((activeMon.currentHp / activeMon.maxStats.hp) * 100));
   const hpBand = hpPct > 50 ? 'ok' : hpPct > 20 ? 'mid' : 'low';
   const types = activeMon.activeTypes || activeMon.species.types;
-  const urls = getSpriteUrls(activeMon.species.id);
-  const spriteSrc = activeMon.isMegaEvolved && activeMon.activeSpriteUrl ? activeMon.activeSpriteUrl : urls.front;
+  const urls = getSpriteUrls(activeMon.species.id, activeMon.isMegaEvolved ? activeMon.nickname : undefined);
+  const spriteSrc = urls.front;
   const itemIcon = getItemIconUrl(activeMon.item);
+  const itemDisplayName = activeMon.item && activeMon.item !== 'none'
+    ? (HELD_ITEMS.find((i) => i.id === activeMon.item)?.name || activeMon.item.replace(/_/g, ' '))
+    : 'None';
 
   // Approximate match elapsed time based on turn count
   const estimatedSeconds = Math.max(0, turn * 35 + (45 - timeLeft));
@@ -310,7 +297,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
             <div className="sv-tab-icons">
               {mySlots.map((slot, idx) => {
                 const isSelected = selectedSide === 'player' && selectedSlotIndex === idx;
-                const iconUrl = getSpriteUrls(slot.mon.species.id).icon;
+                const iconUrl = getSpriteUrls(slot.mon.species.id, slot.mon.isMegaEvolved ? slot.mon.nickname : undefined).icon;
                 return (
                   <button
                     key={`tab-my-${slot.mon.instanceId}`}
@@ -333,7 +320,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
             <div className="sv-tab-icons">
               {oppSlots.map((slot, idx) => {
                 const isSelected = selectedSide === 'opponent' && selectedSlotIndex === idx;
-                const iconUrl = getSpriteUrls(slot.mon.species.id).icon;
+                const iconUrl = getSpriteUrls(slot.mon.species.id, slot.mon.isMegaEvolved ? slot.mon.nickname : undefined).icon;
                 return (
                   <button
                     key={`tab-opp-${slot.mon.instanceId}`}
@@ -371,7 +358,16 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
           <div className="sv-mon-header">
             {/* Sprite */}
             <div className="sv-mon-sprite-box">
-              <img src={spriteSrc} alt={activeMon.nickname} />
+              <img
+                src={spriteSrc}
+                alt={activeMon.nickname}
+                onError={e => {
+                  const fallback = activeMon.activeSpriteUrl || activeMon.species.spriteUrl;
+                  if (fallback && (e.currentTarget as HTMLImageElement).src !== fallback) {
+                    (e.currentTarget as HTMLImageElement).src = fallback;
+                  }
+                }}
+              />
             </div>
 
             {/* Details */}
@@ -422,7 +418,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
                         onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
                       />
                     )}
-                    <span className="sv-meta-val">{activeMon.item ? activeMon.item.replace(/_/g, ' ') : 'None'}</span>
+                    <span className="sv-meta-val">{itemDisplayName}</span>
                   </div>
                 </>
               )}

@@ -17,6 +17,15 @@ export interface ResultScreenProps {
   onExit: () => void;
 }
 
+const VICTORY_PARTICLES = Array.from({ length: 16 }, (_, i) => ({
+  id: i,
+  x: `${((i * 37 + 11) % 94) + 3}vw`,
+  scale: 0.45 + ((i * 19) % 8) * 0.1,
+  duration: 4 + ((i * 13) % 7) * 0.45,
+  delay: ((i * 23) % 10) * 0.2,
+  color: i % 2 === 0 ? '#fbbf24' : '#34d399',
+}));
+
 export const ResultScreen: React.FC<ResultScreenProps> = ({
   winner,
   stats = { turns: 1, playerFainted: 0, opponentFainted: 0, totalDamageDealt: 0 },
@@ -106,13 +115,13 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
       {/* Floating particles */}
       {isVictory && (
         <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-          {[...Array(16)].map((_, i) => (
+          {VICTORY_PARTICLES.map((p) => (
             <motion.div
-              key={i}
+              key={p.id}
               initial={{
-                x: `${Math.random() * 100}vw`,
+                x: p.x,
                 y: '105vh',
-                scale: Math.random() * 0.8 + 0.4,
+                scale: p.scale,
                 opacity: 0,
               }}
               animate={{
@@ -121,9 +130,9 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                 rotate: [0, 360],
               }}
               transition={{
-                duration: 4 + Math.random() * 3,
+                duration: p.duration,
                 repeat: Infinity,
-                delay: Math.random() * 2,
+                delay: p.delay,
                 ease: 'easeInOut',
               }}
               style={{
@@ -131,7 +140,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                 width: 8,
                 height: 8,
                 borderRadius: '50%',
-                background: i % 2 === 0 ? '#fbbf24' : '#34d399',
+                background: p.color,
                 boxShadow: '0 0 12px currentColor',
               }}
             />

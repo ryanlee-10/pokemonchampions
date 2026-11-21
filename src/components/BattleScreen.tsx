@@ -10,7 +10,7 @@ import type {
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { MOVES_DATABASE } from '../data/moves';
 import { calculateAllStats } from '../engine/statCalc';
-import { resolveTurnCore, checkEntranceAbilities, applyEntranceHazards } from '../engine/battleEngine';
+import { resolveTurnCore, checkEntranceAbilities, resolveLeadEntranceAbilities, applyEntranceHazards } from '../engine/battleEngine';
 import type { LogMeta, TurnSnapshot, MonSnapshot } from '../engine/battleEngine';
 import { peerManager } from '../network/peerManager';
 import type { NetworkMessage } from '../network/peerManager';
@@ -22,6 +22,9 @@ import { TeamPreview } from '../battle/TeamPreview';
 import { MatchIntro } from '../battle/MatchIntro';
 import { BattleView } from '../battle/BattleView';
 import { ResultScreen } from '../battle/ResultScreen';
+import { useAppStore, animSpeedFactor } from '../app/store';
+import type { CpuDifficulty } from '../app/store';
+import { CPU_ARCHETYPES, buildCpuTeam, chooseCpuTurnActions, chooseCpuReplacement } from '../engine/cpuAi';
 
 
 interface BattleScreenProps {
@@ -35,12 +38,55 @@ interface BattleScreenProps {
   opponentName?: string;
 }
 
+function pickRandomIndex(length: number): number {
+  return length > 1 ? Math.floor(Math.random() * length) : 0;
+}
+
+/**
+ * Reorders only non-active CPU bench slots so the best replacement chosen by
+ * `chooseCpuReplacement` occupies the first living bench index (picked first by `resolveTurnCore`).
+ */
+function prioritizeCpuBench(
+  cpuTeam: ActivePokemonState[],
+  cpuActiveIndices: number[],
+  playerTeam: ActivePokemonState[],
+  playerActiveIndices: number[],
+  difficulty: CpuDifficulty
+): ActivePokemonState[] {
+  const firstLivingBenchIdx = cpuTeam.findIndex(
+    (p, i) => !cpuActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0
+  );
+  if (firstLivingBenchIdx === -1) return cpuTeam;
+
+  const preferredIdx = chooseCpuReplacement({
+    cpuTeam,
+    cpuActiveIndices,
+    playerTeam,
+    playerActiveIndices,
+    difficulty,
+  });
+  if (
+    preferredIdx === -1 ||
+    preferredIdx === firstLivingBenchIdx ||
+    cpuActiveIndices.includes(preferredIdx)
+  ) {
+    return cpuTeam;
+  }
+
+  const reordered = [...cpuTeam];
+  const tmp = reordered[firstLivingBenchIdx];
+  reordered[firstLivingBenchIdx] = reordered[preferredIdx];
+  reordered[preferredIdx] = tmp;
+  return reordered;
+}
+
 export const BattleScreen: React.FC<BattleScreenProps> = ({
   format,
   playerTeam,
   isHost,
   roomId,
   onExit,
+  onRematch,
   opponentName
 }) => {
   // Convert custom team to initial active state with strict move sanitization (max 4, no duplicates)
@@ -100,7 +146,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
   const [opponentTeamState, setOpponentTeamState] = useState<ActivePokemonState[]>(() =>
     initializeTeamState(
-      generateRandomCpuTeam().slice(0, requiredPicks),
+      buildCpuTeam(useAppStore.getState().cpuArchetype).slice(0, requiredPicks),
       'opp_',
       format === 'Singles' ? 1 : 2
     )
@@ -146,7 +192,17 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     const myActive = format === 'Singles' ? [0] : [0, 1];
     const oppActive = format === 'Singles' ? [0] : [0, 1];
     const initMyTeam = initializeTeamState(myMons, myPrefix, myActive.length);
-    const initOppTeam = initializeTeamState(oppMons, oppPrefix, oppActive.length);
+    const rawOppTeam = initializeTeamState(oppMons, oppPrefix, oppActive.length);
+    const initOppTeam =
+      roomId === 'LOCAL_SOLO'
+        ? prioritizeCpuBench(
+            rawOppTeam,
+            oppActive,
+            initMyTeam,
+            myActive,
+            useAppStore.getState().cpuDifficulty
+          )
+        : rawOppTeam;
 
     setMyTeamState(initMyTeam);
     setOpponentTeamState(initOppTeam);
@@ -188,12 +244,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     const hostLeadsCloned = hostLeads.map((p) => ({ ...p, statStages: { ...p.statStages } }));
     const guestLeadsCloned = guestLeads.map((p) => ({ ...p, statStages: { ...p.statStages } }));
 
-    hostLeadsCloned.forEach((m) => {
-      currentField = checkEntranceAbilities(m, currentField, addLog, guestLeadsCloned, hostLeadsCloned);
-    });
-    guestLeadsCloned.forEach((m) => {
-      currentField = checkEntranceAbilities(m, currentField, addLog, hostLeadsCloned, guestLeadsCloned);
-    });
+    currentField = resolveLeadEntranceAbilities(hostLeadsCloned, guestLeadsCloned, currentField, addLog);
 
     const updatedMyLeads = isHost ? hostLeadsCloned : guestLeadsCloned;
     const updatedOppLeads = isHost ? guestLeadsCloned : hostLeadsCloned;
@@ -201,13 +252,29 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     setMyTeamState((prev) =>
       prev.map((p) => {
         const lead = updatedMyLeads.find((l) => l.instanceId === p.instanceId);
-        return lead ? { ...p, statStages: { ...lead.statStages } } : p;
+        return lead
+          ? {
+              ...p,
+              statStages: { ...lead.statStages },
+              itemConsumed: lead.itemConsumed,
+              ability: lead.ability,
+              currentHp: lead.currentHp,
+            }
+          : p;
       })
     );
     setOpponentTeamState((prev) =>
       prev.map((p) => {
         const lead = updatedOppLeads.find((l) => l.instanceId === p.instanceId);
-        return lead ? { ...p, statStages: { ...lead.statStages } } : p;
+        return lead
+          ? {
+              ...p,
+              statStages: { ...lead.statStages },
+              itemConsumed: lead.itemConsumed,
+              ability: lead.ability,
+              currentHp: lead.currentHp,
+            }
+          : p;
       })
     );
     setFieldConditions(currentField);
@@ -236,7 +303,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     mySubmittedMonsRef.current = chosenPlayerMons;
 
     if (roomId === 'LOCAL_SOLO') {
-      const fullCpuTeam = generateRandomCpuTeam();
+      const fullCpuTeam = buildCpuTeam(useAppStore.getState().cpuArchetype);
       const chosenCpuMons = fullCpuTeam.slice(0, requiredPicks);
       startBattleWithTeams(chosenPlayerMons, chosenCpuMons);
     } else {
@@ -309,9 +376,12 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       const entry = { text: nextLog.text, meta: nextLog.meta };
       setActiveLogMessage(entry);
       setBattleLog((prev) => [...prev, entry]);
-      // Faints linger a bit longer so the player can watch the KO; others 1.25s so animations are visible
+      const spd = animSpeedFactor(useAppStore.getState().settings);
       const isFaint = nextLog.meta?.kind === 'faint' || / fainted!/.test(nextLog.text);
-      await new Promise((r) => setTimeout(r, isFaint ? 1700 : 1250));
+      const isMove = nextLog.meta?.kind === 'move';
+      const isMega = nextLog.meta?.kind === 'mega';
+      const baseMs = isFaint ? 1600 : isMega ? 1150 : isMove ? 1100 : 880;
+      await new Promise((r) => setTimeout(r, Math.max(80, Math.round(baseMs * spd))));
     }
     setActiveLogMessage(null);
     isPlayingLogs.current = false;
@@ -328,12 +398,24 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
   const [isTurnProcessing, setIsTurnProcessing] = useState<boolean>(false);
   const [winner, setWinner] = useState<string | null>(null);
-
-
-
+  const recordedMatchRef = useRef<boolean>(false);
 
   const [isMegaChecked, setIsMegaChecked] = useState<boolean>(false);
   const [turn, setTurn] = useState<number>(0);
+
+  useEffect(() => {
+    if (!winner || recordedMatchRef.current) return;
+    recordedMatchRef.current = true;
+    useAppStore.getState().recordMatch(
+      {
+        mode: roomId === 'LOCAL_SOLO' ? 'CPU' : 'Multiplayer',
+        format,
+        result: winner === 'Player' ? 'Win' : 'Loss',
+        turns: Math.max(1, turn),
+      },
+      myTeamState.map((p) => p.species.id)
+    );
+  }, [winner, roomId, format, turn, myTeamState]);
 
 
 
@@ -403,9 +485,10 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       const mon = myTeamState[myActiveIndices[slot]];
       if (!mon) continue;
       const usable = mon.moves.filter((m) => m.currentPp > 0);
-      const pick = (usable.length > 0 ? usable : mon.moves)[Math.floor(Math.random() * (usable.length > 0 ? usable.length : mon.moves.length))];
+      const pool = usable.length > 0 ? usable : mon.moves;
+      const pick = pool[pickRandomIndex(pool.length)];
       const targetSlot = aliveOppActiveIndices.length > 0
-        ? Math.max(0, oppActiveIndices.indexOf(aliveOppActiveIndices[Math.floor(Math.random() * aliveOppActiveIndices.length)]))
+        ? Math.max(0, oppActiveIndices.indexOf(aliveOppActiveIndices[pickRandomIndex(aliveOppActiveIndices.length)]))
         : 0;
       filled.push({
         playerId: isHost ? 'host' : 'guest',
@@ -425,24 +508,15 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     // Check if all active living slots have actions selected
     if (updated.length >= alivePlayerActiveIndices.length) {
       if (roomId === 'LOCAL_SOLO') {
-        // AI Solo turn generation for living active Pokemon
-        const aiActions: BattleAction[] = aliveOppActiveIndices.map((oppIdx) => {
-          const oppPkmn = opponentTeamState[oppIdx];
-          const availableMoves = oppPkmn.moves.filter((m) => m.currentPp > 0);
-          const chosenMove = availableMoves.length > 0
-            ? availableMoves[Math.floor(Math.random() * availableMoves.length)]
-            : oppPkmn.moves[0];
-            
-          const randomTargetTeamIdx = alivePlayerActiveIndices[Math.floor(Math.random() * alivePlayerActiveIndices.length)] ?? myActiveIndices[0];
-          const targetSlot = myActiveIndices.indexOf(randomTargetTeamIdx);
-
-          return {
-            playerId: 'cpu',
-            actorIndex: oppActiveIndices.indexOf(oppIdx),
-            type: 'MOVE',
-            moveId: chosenMove.move.id,
-            targetSlot: Math.max(0, targetSlot)
-          };
+        const { cpuDifficulty } = useAppStore.getState();
+        const aiActions = chooseCpuTurnActions({
+          cpuTeam: opponentTeamStateRef.current,
+          cpuActiveIndices: oppActiveIndicesRef.current,
+          playerTeam: myTeamStateRef.current,
+          playerActiveIndices: myActiveIndicesRef.current,
+          fieldConditions: fieldConditionsRef.current,
+          format,
+          difficulty: cpuDifficulty,
         });
 
         resolveSoloTurn(updated, aiActions);
@@ -570,10 +644,10 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     });
   };
 
-  useEffect(() => {
-    if (roomId === 'LOCAL_SOLO') return;
+  const handleNetworkMsgRef = useRef<(msg: NetworkMessage) => void>(() => {});
 
-    const handleMsg = (msg: NetworkMessage) => {
+  useEffect(() => {
+    handleNetworkMsgRef.current = (msg: NetworkMessage) => {
       if (msg.type === 'TEAM_SUBMIT') {
         const oppMons: CustomPokemon[] = msg.payload.team;
         oppSubmittedMonsRef.current = oppMons;
@@ -596,17 +670,26 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         setWinner('Player');
       }
     };
+  });
+
+  useEffect(() => {
+    if (roomId === 'LOCAL_SOLO') return;
+
+    const handleMsg = (msg: NetworkMessage) => {
+      handleNetworkMsgRef.current(msg);
+    };
 
     peerManager.setMessageCallback(handleMsg);
 
     return () => {
       peerManager.setMessageCallback(undefined);
     };
-  }, [roomId, isHost]);
+  }, [roomId]);
 
   const resolveSoloTurn = (myActs: BattleAction[], aiActs: BattleAction[]) => {
     setTurn((t) => t + 1);
     setIsTurnProcessing(true);
+    const { cpuDifficulty } = useAppStore.getState();
     const turnResult = resolveTurnCore(
       myActs,
       aiActs,
@@ -618,6 +701,53 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       format
     );
 
+    // Handle any still-fainted active CPU slot (e.g., KO on entry hazards) via smart CPU replacement
+    if (!turnResult.winner) {
+      const nextOppTeam = turnResult.nextGuestTeam;
+      const nextOppActive = [...turnResult.nextGuestActive];
+      let activeField = turnResult.activeField;
+      const pushExtraLog = (text: string, meta?: LogMeta) => {
+        turnResult.turnLogs.push({ text, meta });
+      };
+
+      for (let slotNum = 0; slotNum < nextOppActive.length; slotNum++) {
+        const oppMon = nextOppTeam[nextOppActive[slotNum]];
+        if (oppMon && (oppMon.isFainted || oppMon.currentHp <= 0)) {
+          const replacementIdx = chooseCpuReplacement({
+            cpuTeam: nextOppTeam,
+            cpuActiveIndices: nextOppActive,
+            playerTeam: turnResult.nextHostTeam,
+            playerActiveIndices: turnResult.nextHostActive,
+            difficulty: cpuDifficulty,
+          });
+          if (replacementIdx !== -1) {
+            nextOppActive[slotNum] = replacementIdx;
+            const sentMon = nextOppTeam[replacementIdx];
+            sentMon.turnsOnField = 1;
+            pushExtraLog(`⚡ Opponent sent out ${sentMon.nickname}!`, { kind: 'switch', id: sentMon.instanceId });
+            activeField = applyEntranceHazards(sentMon, activeField, false, pushExtraLog);
+            if (!sentMon.isFainted && sentMon.currentHp > 0) {
+              const hostFoes = turnResult.nextHostActive
+                .map((i) => turnResult.nextHostTeam[i])
+                .filter((f) => f && !f.isFainted && f.currentHp > 0);
+              const allies = nextOppActive
+                .map((i) => nextOppTeam[i])
+                .filter((a) => a && !a.isFainted && a.currentHp > 0);
+              activeField = checkEntranceAbilities(sentMon, activeField, pushExtraLog, hostFoes, allies);
+            }
+          }
+        }
+      }
+
+      turnResult.nextGuestActive = nextOppActive;
+      turnResult.activeField = activeField;
+      if (nextOppTeam.every((p) => p.isFainted || p.currentHp <= 0)) {
+        turnResult.winner = turnResult.nextHostTeam.every((p) => p.isFainted || p.currentHp <= 0)
+          ? 'Draw'
+          : 'Player';
+      }
+    }
+
     // Track damage dealt to opponent
     const prevOppHp = opponentTeamStateRef.current.reduce((sum, p) => sum + p.currentHp, 0);
     const nextOppHp = turnResult.nextGuestTeam.reduce((sum, p) => sum + p.currentHp, 0);
@@ -627,8 +757,17 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     turnResult.turnLogs.forEach((l) => enqueue({ text: l.text, meta: l.meta, snap: l.snap, asHost: true }));
     enqueue({
       apply: () => {
+        const prioritizedOppTeam = turnResult.winner
+          ? turnResult.nextGuestTeam
+          : prioritizeCpuBench(
+              turnResult.nextGuestTeam,
+              turnResult.nextGuestActive,
+              turnResult.nextHostTeam,
+              turnResult.nextHostActive,
+              cpuDifficulty
+            );
         setMyTeamState(turnResult.nextHostTeam);
-        setOpponentTeamState(turnResult.nextGuestTeam);
+        setOpponentTeamState(prioritizedOppTeam);
         setFieldConditions(turnResult.activeField);
         fieldConditionsRef.current = turnResult.activeField;
         setMyActiveIndices(turnResult.nextHostActive);
@@ -654,7 +793,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     const originalMon = myTeamState[benchTeamIndex];
     if (originalMon) {
       const sentMon = { ...originalMon, turnsOnField: 1 };
-      addLog(`✨ Go, ${sentMon.nickname}!`);
+      addLog(`✨ Go, ${sentMon.nickname}!`, { kind: 'switch', id: sentMon.instanceId });
       const oppFoes = oppActiveIndices.map(i => opponentTeamState[i]).filter(f => f && !f.isFainted && f.currentHp > 0);
       setFieldConditions((prev) => {
         let currentField = applyEntranceHazards(sentMon, prev, true, addLog);
@@ -697,6 +836,12 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     );
   }
 
+  const resolvedOpponentName =
+    opponentName ||
+    (roomId === 'LOCAL_SOLO'
+      ? CPU_ARCHETYPES.find((a) => a.id === useAppStore.getState().cpuArchetype)?.name ?? 'CPU Challenger'
+      : undefined);
+
   if (phase === 'INTRO') {
     const myLeads = myActiveIndices.map(i => myTeamState[i]).filter(Boolean);
     const oppLeads = oppActiveIndices.map(i => opponentTeamState[i]).filter(Boolean);
@@ -704,7 +849,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       <MatchIntro
         myLeads={myLeads}
         oppLeads={oppLeads}
-        opponentName={opponentName}
+        opponentName={resolvedOpponentName}
         format={format}
         onComplete={handleLoadingComplete}
       />
@@ -719,21 +864,6 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     setWinner('Opponent');
   };
 
-  const handleRematch = () => {
-    setWinner(null);
-    setTurn(0);
-    setTotalDamageDealt(0);
-    setPendingActions([]);
-    setSelectedActorIndex(0);
-    setBattleLog([{ text: `Battle started in ${format} format! Choose your moves.` }]);
-    if (roomId === 'LOCAL_SOLO') {
-      setSelectedPickIds([]);
-      setPhase('PREVIEW');
-    } else {
-      onExit();
-    }
-  };
-
   if (winner) {
     const stats = {
       turns: Math.max(1, turn),
@@ -746,7 +876,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         winner={winner}
         stats={stats}
         isMultiplayer={roomId !== 'LOCAL_SOLO'}
-        onRematch={handleRematch}
+        onRematch={onRematch}
         onExit={onExit}
       />
     );
@@ -758,7 +888,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         format={format}
         roomId={roomId}
         isHost={isHost}
-        opponentName={opponentName}
+        opponentName={resolvedOpponentName}
         turn={turn}
         onTimeout={handleTimeout}
         myTeamState={myTeamState}
@@ -787,17 +917,15 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       />
 
       {pendingReplacements.length > 0 && (
-        <div className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-[100] animate-in fade-in">
-          <div className="bg-slate-900 border border-indigo-500/60 p-6 rounded-3xl max-w-xl w-full text-center space-y-4 shadow-2xl">
-            <div className="text-center pb-3 border-b border-white/10">
-              <h3 className="font-extrabold text-xl text-white flex items-center justify-center gap-2">
-                ⚠️ Send Out Replacement
-              </h3>
-              <p className="text-sm text-slate-300 mt-1">
-                <strong className="text-rose-400">{pendingReplacements[0].faintedMonName}</strong> fainted! Choose a bench Pokémon:
+        <div className="bv-overlay-modal">
+          <div className="bv-replace-shell animate-in">
+            <div className="bv-replace-head">
+              <h3>Send Out Replacement</h3>
+              <p>
+                <strong style={{ color: '#fb7185' }}>{pendingReplacements[0].faintedMonName}</strong> fainted! Choose a bench Pokémon:
               </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+            <div className="bv-replace-grid">
               {myTeamState.map((pkmn, benchIdx) => {
                 const isCurrentlyActive = myActiveIndices.includes(benchIdx);
                 const isFainted = pkmn.isFainted || pkmn.currentHp <= 0;
@@ -807,23 +935,23 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                   <button
                     key={pkmn.instanceId}
                     onClick={() => handleChooseReplacement(benchIdx)}
-                    className="p-3 rounded-2xl border border-white/10 bg-slate-800 hover:bg-indigo-900/80 hover:border-indigo-400 flex items-center gap-3 transition-all text-left group"
+                    className="bv-replace-card"
                   >
                     <img
                       src={pkmn.activeSpriteUrl || pkmn.species.spriteUrl}
                       alt={pkmn.nickname}
-                      className="w-16 h-16 object-contain group-hover:scale-110 transition-transform"
+                      className="bv-replace-sprite"
                     />
-                    <div className="flex-1 min-w-0">
-                      <div className="font-bold text-sm text-white truncate">{pkmn.nickname}</div>
-                      <div className="text-xs text-slate-400">Lv. {pkmn.level}</div>
-                      <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden mt-1.5 border border-slate-700">
+                    <div className="bv-replace-info">
+                      <div className="bv-replace-name">{pkmn.nickname}</div>
+                      <div className="bv-replace-sub">Lv. {pkmn.level} · {pkmn.ability}</div>
+                      <div className="bv-replace-bar">
                         <div
-                          className={`h-full ${hpPct < 15 ? 'bg-rose-500' : hpPct < 50 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                          className={`bv-hp-fill ${hpPct < 15 ? 'low' : hpPct < 50 ? 'mid' : 'ok'}`}
                           style={{ width: `${hpPct}%` }}
                         />
                       </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">
+                      <div className="bv-replace-hp">
                         {pkmn.currentHp} / {pkmn.maxStats.hp} HP
                       </div>
                     </div>
@@ -836,10 +964,10 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       )}
 
       {showBattleCalc && (
-        <div className="fixed inset-0 bg-black/90 flex items-center justify-center p-4 z-[100] animate-in fade-in slide-in-from-bottom-8">
-          <div className="bg-slate-950 border border-slate-800 rounded-3xl w-full max-w-6xl max-h-[92vh] overflow-y-auto p-4 shadow-2xl relative">
+        <div className="bv-overlay-modal" onClick={() => setShowBattleCalc(false)}>
+          <div className="bv-calc-modal-shell animate-in" onClick={(e) => e.stopPropagation()}>
             <button
-              className="absolute top-4 right-4 text-xs px-4 py-2 rounded-full bg-rose-500/20 text-rose-300 hover:bg-rose-500/40 hover:text-white transition-colors flex items-center gap-2 font-bold z-10"
+              className="bv-calc-close-btn"
               onClick={() => setShowBattleCalc(false)}
             >
               ✕ Close Calculator
@@ -852,8 +980,8 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
                 level: p.level,
                 item: p.item,
                 ability: p.ability,
-                nature: 'Adamant',
-                evs: { hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 },
+                nature: p.originalNature || 'Adamant',
+                evs: p.originalEvs || { hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 },
                 moves: p.moves.map(m => m.move.id)
               }))}
               onBack={() => setShowBattleCalc(false)}

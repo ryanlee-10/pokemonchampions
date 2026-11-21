@@ -64,7 +64,8 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
           justifyContent: 'space-between',
           alignItems: 'center',
           cursor: 'pointer',
-          padding: '0.4rem 0.75rem',
+          padding: '0.58rem 0.9rem',
+          minHeight: '38px',
           width: '100%'
         }}
         onClick={(e) => {
@@ -74,7 +75,7 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
       >
         <span
           style={{
-            fontSize: '0.75rem',
+            fontSize: '0.82rem',
             fontWeight: 600,
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -83,7 +84,7 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
         >
           {selectedItem.name}
         </span>
-        <ChevronDown size={14} style={{ color: 'var(--text-muted)' }} />
+        <ChevronDown size={15} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
       </div>
 
       {isOpen && (

@@ -10,7 +10,6 @@ import {
   Calculator,
   Swords,
   Shield,
-  ArrowLeft,
   Users,
   Search,
   Check,
@@ -51,7 +50,7 @@ const STAT_DISPLAY_NAMES: Record<StatKey, string> = {
   speed: 'Spe'
 };
 
-export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam = [], onBack }) => {
+export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam = [] }) => {
   const [calcMode, setCalcMode] = useState<'1v1' | 'MULTI'>('1v1');
   const [format, setFormat] = useState<BattleFormat>('Doubles');
 
@@ -70,12 +69,12 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
   const [attackerSpAtkStage, setAttackerSpAtkStage] = useState<number>(0);
   const [attackerStatus, setAttackerStatus] = useState<string>('None');
   const [attackerEvs, setAttackerEvs] = useState<StatBlock>({
-    hp: 4,
-    attack: 252,
+    hp: 2,
+    attack: 32,
     defense: 0,
     spAtk: 0,
     spDef: 0,
-    speed: 252
+    speed: 32
   });
   const [attackerIvs, setAttackerIvs] = useState<StatBlock>({
     hp: 31,
@@ -98,11 +97,11 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
   const [defenderSpDefStage, setDefenderSpDefStage] = useState<number>(0);
   const [defenderStatus, setDefenderStatus] = useState<string>('None');
   const [defenderEvs, setDefenderEvs] = useState<StatBlock>({
-    hp: 252,
+    hp: 32,
     attack: 0,
-    defense: 148,
+    defense: 18,
     spAtk: 0,
-    spDef: 108,
+    spDef: 16,
     speed: 0
   });
   const [defenderIvs, setDefenderIvs] = useState<StatBlock>({
@@ -257,7 +256,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
         item: 'none',
         ability: spec.abilities[0],
         nature: 'Careful',
-        evs: { hp: 252, attack: 0, defense: 128, spAtk: 0, spDef: 128, speed: 0 },
+        evs: { hp: 32, attack: 0, defense: 17, spAtk: 0, spDef: 17, speed: 0 },
         moves: spec.learnset.slice(0, 4)
       };
       const maxStats = calculateAllStats(dummy, spec);
@@ -289,15 +288,23 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
     return multiBenchmarkResults.filter((r) => r.species.name.toLowerCase().includes(q));
   }, [multiBenchmarkResults, searchTargetQuery]);
 
-  // EV handlers
+  // SP handlers (0-32 per stat, max 66 total)
   const handleSetAttackerEv = (stat: StatKey, value: number) => {
-    const clamped = Math.min(252, Math.max(0, Math.round(value / 4) * 4));
-    setAttackerEvs((prev) => ({ ...prev, [stat]: clamped }));
+    const clamped = Math.min(32, Math.max(0, Math.round(value)));
+    setAttackerEvs((prev) => {
+      const others = Object.entries(prev).reduce((sum, [k, v]) => (k === stat ? sum : sum + v), 0);
+      const allowed = Math.min(clamped, Math.max(0, 66 - others));
+      return { ...prev, [stat]: allowed };
+    });
   };
 
   const handleSetDefenderEv = (stat: StatKey, value: number) => {
-    const clamped = Math.min(252, Math.max(0, Math.round(value / 4) * 4));
-    setDefenderEvs((prev) => ({ ...prev, [stat]: clamped }));
+    const clamped = Math.min(32, Math.max(0, Math.round(value)));
+    setDefenderEvs((prev) => {
+      const others = Object.entries(prev).reduce((sum, [k, v]) => (k === stat ? sum : sum + v), 0);
+      const allowed = Math.min(clamped, Math.max(0, 66 - others));
+      return { ...prev, [stat]: allowed };
+    });
   };
 
   // Swap attacker and defender
@@ -356,32 +363,31 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
     <div className="battle-calc-container animate-in w-full max-w-7xl mx-auto space-y-4 p-4">
       {/* Top Header */}
       <div className="glass-panel flex justify-between items-center p-3.5 rounded-2xl border border-glass flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <button className="btn-secondary text-xs px-3 py-1.5 flex items-center gap-1.5" onClick={onBack}>
-            <ArrowLeft size={16} /> Back
-          </button>
-          <div className="flex items-center gap-2">
-            <Calculator size={22} className="text-sky-400" />
-            <h2 className="text-lg font-black text-white m-0">Pokémon Damage Calculator</h2>
-          </div>
+        <div className="flex items-center gap-2">
+          <Calculator size={22} className="text-sky-400" />
+          <h2 className="text-lg font-black text-white m-0">Regulation M-C Damage Calculator</h2>
         </div>
 
         {/* Mode Switcher & Format */}
         <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="flex bg-slate-950 p-1 rounded-xl border border-glass">
+          <div className="flex bg-slate-950 p-1 rounded-xl border border-glass" style={{ gap: '4px' }}>
             <button
+              type="button"
               onClick={() => setCalcMode('1v1')}
-              className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-                calcMode === '1v1' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
+              className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                calcMode === '1v1' ? 'bg-indigo-600 text-white' : 'bg-transparent text-slate-400 hover:text-white'
               }`}
+              style={{ border: 'none' }}
             >
-              <Swords size={14} /> 1v1 EV Matchup Lab
+              <Swords size={14} /> 1v1 SP Matchup Lab
             </button>
             <button
+              type="button"
               onClick={() => setCalcMode('MULTI')}
-              className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-                calcMode === 'MULTI' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
+              className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                calcMode === 'MULTI' ? 'bg-indigo-600 text-white' : 'bg-transparent text-slate-400 hover:text-white'
               }`}
+              style={{ border: 'none' }}
             >
               <Users size={14} /> Multi-Target Benchmark
             </button>
@@ -418,7 +424,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                 {attackerSpecies.name}’s {activeMove.name}
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                vs. {defenderSpecies.name} ({defenderEvs.hp} HP / {defenderEvs.defense} Def / {defenderEvs.spDef} SpD)
+                vs. {defenderSpecies.name} ({defenderEvs.hp} HP / {defenderEvs.defense} Def / {defenderEvs.spDef} SpD SP)
               </p>
             </div>
 
@@ -604,13 +610,14 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* LEFT: Attacker Column (4 Cols) */}
           <div className="config-panel glass-panel rounded-2xl p-6 relative overflow-hidden space-y-4 pb-4">
-            <div className="calc-header flex justify-between items-center">
-              <h3 className="font-extrabold text-sm text-indigo-400 flex items-center gap-1.5">
+            <div className="calc-header flex justify-between items-center" style={{ height: '44px', minHeight: '44px', gap: '8px' }}>
+              <h3 className="font-extrabold text-sm text-indigo-400 flex items-center gap-1.5" style={{ whiteSpace: 'nowrap', margin: 0 }}>
                 <Swords size={16} /> Attacker (Offense)
               </h3>
               {playerTeam.length > 0 && (
                 <select
-                  className="input-base text-[11px] py-1 px-2"
+                  className="input-base text-[11px]"
+                  style={{ width: 'auto', maxWidth: '165px', height: '26px', padding: '0 8px' }}
                   onChange={(e) => {
                     const picked = playerTeam.find((p) => p.id === e.target.value);
                     if (picked) {
@@ -618,14 +625,13 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                       setAttackerItem(picked.item);
                       setAttackerNature(picked.nature);
                       setAttackerAbility(picked.ability);
-                      // convert 0..32 to 0..252 scale if needed
                       setAttackerEvs({
-                        hp: picked.evs.hp <= 32 && picked.evs.hp > 0 ? Math.min(252, picked.evs.hp * 8) : picked.evs.hp,
-                        attack: picked.evs.attack <= 32 && picked.evs.attack > 0 ? Math.min(252, picked.evs.attack * 8) : picked.evs.attack,
-                        defense: picked.evs.defense <= 32 && picked.evs.defense > 0 ? Math.min(252, picked.evs.defense * 8) : picked.evs.defense,
-                        spAtk: picked.evs.spAtk <= 32 && picked.evs.spAtk > 0 ? Math.min(252, picked.evs.spAtk * 8) : picked.evs.spAtk,
-                        spDef: picked.evs.spDef <= 32 && picked.evs.spDef > 0 ? Math.min(252, picked.evs.spDef * 8) : picked.evs.spDef,
-                        speed: picked.evs.speed <= 32 && picked.evs.speed > 0 ? Math.min(252, picked.evs.speed * 8) : picked.evs.speed
+                        hp: picked.evs.hp > 32 ? Math.round((picked.evs.hp / 252) * 32) : picked.evs.hp,
+                        attack: picked.evs.attack > 32 ? Math.round((picked.evs.attack / 252) * 32) : picked.evs.attack,
+                        defense: picked.evs.defense > 32 ? Math.round((picked.evs.defense / 252) * 32) : picked.evs.defense,
+                        spAtk: picked.evs.spAtk > 32 ? Math.round((picked.evs.spAtk / 252) * 32) : picked.evs.spAtk,
+                        spDef: picked.evs.spDef > 32 ? Math.round((picked.evs.spDef / 252) * 32) : picked.evs.spDef,
+                        speed: picked.evs.speed > 32 ? Math.round((picked.evs.speed / 252) * 32) : picked.evs.speed
                       });
                     }
                   }}
@@ -675,7 +681,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
             {/* Nature, Ability, Item, Status */}
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div>
-                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Item</label>
+                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Held Item</label>
                 <select
                   className="input-base w-full text-[11px] py-1"
                   value={attackerItem}
@@ -696,7 +702,9 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                   onChange={(e) => setAttackerNature(e.target.value)}
                 >
                   {NATURES.map((n) => (
-                    <option key={n.name} value={n.name}>{n.name} {n.plus ? `(+${n.plus})` : ''}</option>
+                    <option key={n.name} value={n.name}>
+                      {n.name} {n.plus && n.minus ? `(+${STAT_DISPLAY_NAMES[n.plus]}, -${STAT_DISPLAY_NAMES[n.minus]})` : ''}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -768,36 +776,36 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
               </div>
             </div>
 
-            {/* 6-STAT EV SLIDERS (SPECIFIC EVs FEATURE) */}
+            {/* 6-STAT SP SLIDERS */}
             <div className="space-y-2 pt-2 border-t border-glass">
               <div className="flex justify-between items-center">
                 <span className="text-xs font-extrabold text-white flex items-center gap-1">
-                  <Zap size={14} className="text-amber-400" /> Specific EVs (0–252)
+                  <Zap size={14} className="text-amber-400" /> Stat Points (0–32 SP)
                 </span>
-                <span className={`text-[11px] font-mono font-bold ${totalAttackerEvs > 508 ? 'text-rose-400' : 'text-slate-400'}`}>
-                  {totalAttackerEvs}/508
+                <span className={`text-[11px] font-mono font-bold ${totalAttackerEvs > 66 ? 'text-rose-400' : 'text-slate-400'}`}>
+                  {totalAttackerEvs}/66 SP
                 </span>
               </div>
 
-              {/* Quick EV Presets */}
+              {/* Quick SP Presets */}
               <div className="flex gap-1 flex-wrap">
                 <button
                   className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setAttackerEvs({ hp: 4, attack: 252, defense: 0, spAtk: 0, spDef: 0, speed: 252 })}
+                  onClick={() => setAttackerEvs({ hp: 2, attack: 32, defense: 0, spAtk: 0, spDef: 0, speed: 32 })}
                 >
-                  252 Atk / Spe
+                  32 Atk / Spe
                 </button>
                 <button
                   className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setAttackerEvs({ hp: 4, attack: 0, defense: 0, spAtk: 252, spDef: 0, speed: 252 })}
+                  onClick={() => setAttackerEvs({ hp: 2, attack: 0, defense: 0, spAtk: 32, spDef: 0, speed: 32 })}
                 >
-                  252 SpA / Spe
+                  32 SpA / Spe
                 </button>
                 <button
                   className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setAttackerEvs({ hp: 252, attack: 252, defense: 4, spAtk: 0, spDef: 0, speed: 0 })}
+                  onClick={() => setAttackerEvs({ hp: 32, attack: 32, defense: 2, spAtk: 0, spDef: 0, speed: 0 })}
                 >
-                  252 HP / Atk
+                  32 HP / Atk
                 </button>
                 <button
                   className="btn-secondary text-[10px] px-2 py-0.5 text-slate-400"
@@ -821,15 +829,15 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                 </button>
               </div>
 
-              {/* EV Sliders */}
+              {/* SP Sliders */}
               {(['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'] as StatKey[]).map((stat) => (
                 <div key={stat} className="stat-slider-row">
                   <span className="stat-slider-label">{STAT_DISPLAY_NAMES[stat]}</span>
                   <input
                     type="range"
                     min={0}
-                    max={252}
-                    step={4}
+                    max={32}
+                    step={1}
                     value={attackerEvs[stat]}
                     onChange={(e) => handleSetAttackerEv(stat, Number(e.target.value))}
                     className="stat-slider-track accent-indigo-500"
@@ -837,8 +845,8 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                   <input
                     type="number"
                     min={0}
-                    max={252}
-                    step={4}
+                    max={32}
+                    step={1}
                     value={attackerEvs[stat]}
                     onChange={(e) => handleSetAttackerEv(stat, Number(e.target.value))}
                     className="stat-slider-num"
@@ -933,15 +941,16 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
 
           {/* RIGHT: Defender Column (4 Cols) */}
           <div className="config-panel glass-panel rounded-2xl p-6 relative overflow-hidden space-y-4 pb-4">
-            <div className="calc-header flex justify-between items-center">
-              <h3 className="font-extrabold text-sm text-sky-400 flex items-center gap-1.5">
+            <div className="calc-header flex justify-between items-center" style={{ height: '44px', minHeight: '44px', gap: '8px' }}>
+              <h3 className="font-extrabold text-sm text-sky-400 flex items-center gap-1.5" style={{ whiteSpace: 'nowrap', margin: 0 }}>
                 <Shield size={16} /> Defender (Target)
               </h3>
-              <div className="flex gap-1">
+              <div className="flex gap-1 items-center">
                 {(['incineroar', 'archaludon', 'kingambit'] as const).map((quickId) => (
                   <button
                     key={quickId}
-                    className="btn-secondary text-[10px] px-1.5 py-0.5 capitalize"
+                    className="btn-secondary text-[10px] capitalize"
+                    style={{ height: '26px', padding: '0 8px', display: 'inline-flex', alignItems: 'center' }}
                     onClick={() => {
                       setDefenderSpeciesId(quickId);
                       const s = POKEMON_ROSTER.find(p => p.id === quickId);
@@ -1009,7 +1018,9 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                   onChange={(e) => setDefenderNature(e.target.value)}
                 >
                   {NATURES.map((n) => (
-                    <option key={n.name} value={n.name}>{n.name} {n.plus ? `(+${n.plus})` : ''}</option>
+                    <option key={n.name} value={n.name}>
+                      {n.name} {n.plus && n.minus ? `(+${STAT_DISPLAY_NAMES[n.plus]}, -${STAT_DISPLAY_NAMES[n.minus]})` : ''}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -1081,42 +1092,42 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
               </div>
             </div>
 
-            {/* 6-STAT DEFENDER EV SLIDERS (SPECIFIC EVs FEATURE) */}
+            {/* 6-STAT DEFENDER SP SLIDERS */}
             <div className="space-y-2 pt-2 border-t border-glass">
               <div className="flex justify-between items-center">
                 <span className="text-xs font-extrabold text-white flex items-center gap-1">
-                  <Zap size={14} className="text-sky-400" /> Defender Specific EVs (0–252)
+                  <Zap size={14} className="text-sky-400" /> Defender Stat Points (0–32 SP)
                 </span>
-                <span className={`text-[11px] font-mono font-bold ${totalDefenderEvs > 508 ? 'text-rose-400' : 'text-slate-400'}`}>
-                  {totalDefenderEvs}/508
+                <span className={`text-[11px] font-mono font-bold ${totalDefenderEvs > 66 ? 'text-rose-400' : 'text-slate-400'}`}>
+                  {totalDefenderEvs}/66 SP
                 </span>
               </div>
 
-              {/* Defender Quick EV Presets */}
+              {/* Defender Quick SP Presets */}
               <div className="flex gap-1 flex-wrap">
                 <button
                   className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setDefenderEvs({ hp: 252, attack: 0, defense: 252, spAtk: 0, spDef: 4, speed: 0 })}
+                  onClick={() => setDefenderEvs({ hp: 32, attack: 0, defense: 32, spAtk: 0, spDef: 2, speed: 0 })}
                 >
-                  252 HP / Def
+                  32 HP / Def
                 </button>
                 <button
                   className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setDefenderEvs({ hp: 252, attack: 0, defense: 4, spAtk: 0, spDef: 252, speed: 0 })}
+                  onClick={() => setDefenderEvs({ hp: 32, attack: 0, defense: 2, spAtk: 0, spDef: 32, speed: 0 })}
                 >
-                  252 HP / SpD
+                  32 HP / SpD
                 </button>
                 <button
                   className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setDefenderEvs({ hp: 252, attack: 0, defense: 128, spAtk: 0, spDef: 128, speed: 0 })}
+                  onClick={() => setDefenderEvs({ hp: 32, attack: 0, defense: 17, spAtk: 0, spDef: 17, speed: 0 })}
                 >
                   Balanced Bulk
                 </button>
                 <button
                   className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setDefenderEvs({ hp: 4, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 252 })}
+                  onClick={() => setDefenderEvs({ hp: 2, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 32 })}
                 >
-                  Uninvested (4 HP)
+                  Uninvested (2 HP)
                 </button>
                 <button
                   className="btn-secondary text-[10px] px-2 py-0.5 text-slate-400"
@@ -1140,8 +1151,8 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                   <input
                     type="range"
                     min={0}
-                    max={252}
-                    step={4}
+                    max={32}
+                    step={1}
                     value={defenderEvs[stat]}
                     onChange={(e) => handleSetDefenderEv(stat, Number(e.target.value))}
                     className="stat-slider-track accent-sky-500"
@@ -1149,8 +1160,8 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                   <input
                     type="number"
                     min={0}
-                    max={252}
-                    step={4}
+                    max={32}
+                    step={1}
                     value={defenderEvs[stat]}
                     onChange={(e) => handleSetDefenderEv(stat, Number(e.target.value))}
                     className="stat-slider-num"

@@ -1,9 +1,41 @@
 import type { ActivePokemonState, BattleFormat, Move } from '../types/pokemon';
 import { getTypeEffectiveness } from '../data/typeChart';
 import { getStatStageMultiplier } from './statCalc';
-import { isSlicingMove, isPunchMove, isSoundMove, hasSecondaryEffect, makesContact } from '../data/moveFlags';
+import { isSlicingMove, isPunchMove, isSoundMove, isPulseMove, hasSecondaryEffect, makesContact } from '../data/moveFlags';
+
+export const isMegaStoneId = (itemId?: string): boolean =>
+  Boolean(itemId && (itemId.endsWith('ite') || itemId.endsWith('ite_x') || itemId.endsWith('ite_y') || itemId.endsWith('ite_z')));
 
 export const INTIMIDATE_IMMUNE = ['Inner Focus', 'Own Tempo', 'Oblivious', 'Scrappy', 'Clear Body', 'White Smoke', 'Hyper Cutter', 'Full Metal Body', 'Guard Dog'];
+
+/** Applies defender ability damage reductions (Multiscale, Aura Guard, Punk Rock, Thick Fat, Heatproof). */
+function applyDefenderAbilityReduction(
+  dmg: number,
+  effectiveDefenderAbility: string,
+  defender: ActivePokemonState,
+  move: Move,
+  moveType: string,
+  effectiveness: number
+): number {
+  if (effectiveness <= 0) return dmg;
+  let out = dmg;
+  if (effectiveDefenderAbility === 'Multiscale' && defender.currentHp >= defender.maxStats.hp) {
+    out = Math.floor(out * 0.5);
+  }
+  if (effectiveDefenderAbility === 'Aura Guard' && makesContact(move)) {
+    out = Math.floor(out * 0.5);
+  }
+  if (effectiveDefenderAbility === 'Punk Rock' && isSoundMove(move)) {
+    out = Math.floor(out * 0.5);
+  }
+  if (effectiveDefenderAbility === 'Thick Fat' && (moveType === 'Fire' || moveType === 'Ice')) {
+    out = Math.floor(out * 0.5);
+  }
+  if (effectiveDefenderAbility === 'Heatproof' && moveType === 'Fire') {
+    out = Math.floor(out * 0.5);
+  }
+  return out;
+}
 
 export interface DamageResult {
   damage: number;
@@ -76,6 +108,24 @@ export function calculateDamage(
     return { damage: defender.maxStats.hp, isCrit: false, effectiveness: 1, randomRoll: 100, description: "It's a one-hit KO!" };
   }
 
+  if (move.id === 'seismic_toss') {
+    const isImmune = defenderTypes.includes('Ghost') && attacker.ability !== 'Scrappy';
+    if (isImmune) {
+      return { damage: 0, isCrit: false, effectiveness: 0, randomRoll: 100, description: `It doesn't affect ${defender.nickname}...` };
+    }
+    const damage = attacker.level || 50;
+    return { damage, isCrit: false, effectiveness: 1, randomRoll: 100, description: `Seismic Toss dealt ${damage} fixed damage!` };
+  }
+
+  if (move.id === 'night_shade') {
+    const isImmune = defenderTypes.includes('Normal');
+    if (isImmune) {
+      return { damage: 0, isCrit: false, effectiveness: 0, randomRoll: 100, description: `It doesn't affect ${defender.nickname}...` };
+    }
+    const damage = attacker.level || 50;
+    return { damage, isCrit: false, effectiveness: 1, randomRoll: 100, description: `Night Shade dealt ${damage} fixed damage!` };
+  }
+
   const isMoldBreaker = attacker.ability === 'Mold Breaker';
   const effectiveDefenderAbility = isMoldBreaker ? '' : defender.ability;
 
@@ -92,14 +142,52 @@ export function calculateDamage(
     power = Math.max(1, Math.floor((150 * attacker.currentHp) / attacker.maxStats.hp));
   }
 
-  // Knock Off: 1.5x power if defender has an active held item
-  if (move.id === 'knock_off' && defender.item && !defender.itemConsumed && defender.item !== 'none') {
+  // Knock Off: 1.5x power if defender has a removable held item (Mega Stones cannot be knocked off)
+  if (move.id === 'knock_off' && defender.item && !defender.itemConsumed && defender.item !== 'none' && !isMegaStoneId(defender.item)) {
     power = Math.floor(power * 1.5);
   }
 
-  // Stomping Tantrum: doubles in power (150) if user's last move failed
-  if (move.id === 'stomping_tantrum' && attacker.lastMoveFailed) {
+  // Stomping Tantrum / Temper Flare / Lash Out: doubles in power if user's last move failed
+  if ((move.id === 'stomping_tantrum' || move.id === 'temper_flare' || move.id === 'lash_out') && attacker.lastMoveFailed) {
     power = Math.floor(power * 2);
+  }
+
+  // Facade: doubles power (140) when user is burned, poisoned, or paralyzed
+  if (move.id === 'facade' && (attacker.status === 'Burn' || attacker.status === 'Poison' || attacker.status === 'Paralysis')) {
+    power = Math.floor(power * 2);
+  }
+
+  // Hex: doubles power (130) when target has a status condition
+  if (move.id === 'hex' && defender.status) {
+    power = Math.floor(power * 2);
+  }
+
+  // Venoshock: doubles power (130) when target is poisoned
+  if (move.id === 'venoshock' && defender.status === 'Poison') {
+    power = Math.floor(power * 2);
+  }
+
+  // Acrobatics: doubles power (110) when user holds no active item
+  if (move.id === 'acrobatics' && (!attacker.item || attacker.item === 'none' || attacker.itemConsumed)) {
+    power = Math.floor(power * 2);
+  }
+
+  // Stored Power: +20 base power per positive stat stage on attacker
+  if (move.id === 'stored_power' && attacker.statStages) {
+    const boosts = Object.values(attacker.statStages).reduce((sum, s) => sum + (s > 0 ? s : 0), 0);
+    power = 20 + boosts * 20;
+  }
+
+  // Rising Voltage: doubles power (140) when defender is grounded on Electric Terrain
+  if (move.id === 'rising_voltage' && field?.terrain === 'Electric' && isGrounded(defender)) {
+    power = Math.floor(power * 2);
+  }
+
+  // Gyro Ball: scales with target speed / user speed (capped at 150 BP)
+  if (move.id === 'gyro_ball') {
+    const atkSpe = Math.max(1, Math.floor(attacker.maxStats.speed * getStatStageMultiplier(attacker.statStages?.speed || 0)));
+    const defSpe = Math.max(1, Math.floor(defender.maxStats.speed * getStatStageMultiplier(defender.statStages?.speed || 0)));
+    power = Math.min(150, Math.max(1, Math.floor((25 * defSpe) / atkSpe) + 1));
   }
 
   // Helping Hand ally power boost
@@ -110,6 +198,9 @@ export function calculateDamage(
   // Type-changing abilities
   if (attacker.ability === 'Pixilate' && moveType === 'Normal') {
     moveType = 'Fairy';
+    power = Math.floor(power * 1.2);
+  } else if (attacker.ability === 'Aerilate' && moveType === 'Normal') {
+    moveType = 'Flying';
     power = Math.floor(power * 1.2);
   } else if (attacker.ability === 'Liquid Voice' && isSoundMove(move)) {
     moveType = 'Water';
@@ -152,6 +243,12 @@ export function calculateDamage(
   }
   if (attacker.ability === 'Sharpness' && isSlicingMove(move)) {
     power = Math.floor(power * 1.5);
+  }
+  if (attacker.ability === 'Mega Launcher' && isPulseMove(move)) {
+    power = Math.floor(power * 1.5);
+  }
+  if (attacker.item === 'normal_gem' && !attacker.itemConsumed && moveType === 'Normal') {
+    power = Math.floor(power * 1.3);
   }
   if (attacker.ability === 'Iron Fist' && isPunchMove(move)) {
     power = Math.floor(power * 1.2);
@@ -198,6 +295,11 @@ export function calculateDamage(
     power = Math.floor(power * 1.3);
   }
 
+  // Fairy Aura Ability (Boosts Fairy-type moves by 33% for all Pokémon on the field)
+  if (moveType === 'Fairy' && (field?.fairyAura || attacker.ability === 'Fairy Aura' || defender.ability === 'Fairy Aura')) {
+    power = Math.floor(power * 1.33);
+  }
+
   // Determine Attack vs Defense stat category
   let atkStatName: 'attack' | 'spAtk' = move.category === 'Physical' ? 'attack' : 'spAtk';
   let defStatName: 'defense' | 'spDef' = move.category === 'Physical' ? 'defense' : 'spDef';
@@ -207,17 +309,21 @@ export function calculateDamage(
     defStatName = 'defense';
   }
 
-  let attackValue = attacker.maxStats[atkStatName] * getStatStageMultiplier(attacker.statStages[atkStatName]);
-  let defenseValue = defender.maxStats[defStatName] * getStatStageMultiplier(defender.statStages[defStatName]);
+  const atkStageMult = effectiveDefenderAbility === 'Unaware' ? 1 : getStatStageMultiplier(attacker.statStages[atkStatName]);
+  const defStageMult = attacker.ability === 'Unaware' ? 1 : getStatStageMultiplier(defender.statStages[defStatName]);
+  let attackValue = attacker.maxStats[atkStatName] * atkStageMult;
+  let defenseValue = defender.maxStats[defStatName] * defStageMult;
 
   // Body Press: Uses Defense stat and Defense stat stages for attacking
   if (move.id === 'body_press') {
-    attackValue = attacker.maxStats.defense * getStatStageMultiplier(attacker.statStages.defense);
+    const bpStageMult = effectiveDefenderAbility === 'Unaware' ? 1 : getStatStageMultiplier(attacker.statStages.defense);
+    attackValue = attacker.maxStats.defense * bpStageMult;
   }
 
   // Foul Play: Uses defender's Attack stat and defender's Attack stat stages
   if (move.id === 'foul_play') {
-    attackValue = defender.maxStats.attack * getStatStageMultiplier(defender.statStages.attack);
+    const fpStageMult = effectiveDefenderAbility === 'Unaware' ? 1 : getStatStageMultiplier(defender.statStages.attack);
+    attackValue = defender.maxStats.attack * fpStageMult;
   }
 
   // Sacred Sword & Darkest Lariat: Ignores defender's positive defense stat stages
@@ -252,11 +358,13 @@ export function calculateDamage(
     forceCrit ||
     move.id === 'surging_strikes' ||
     move.id === 'wicked_blow' ||
-    move.id === 'flower_trick';
+    move.id === 'flower_trick' ||
+    move.id === 'frost_breath';
 
   let critStage = 0;
   if (move.highCritRatio) critStage += 1;
   if (attacker.item === 'scope_lens') critStage += 1;
+  if (attacker.item === 'leek' && attacker.species.id === 'sirfetchd') critStage += 2;
   if (attacker.ability === 'Super Luck') critStage += 1;
 
   let critProbability = 1 / 24; // Stage 0: ~4.17%
@@ -264,7 +372,8 @@ export function calculateDamage(
   else if (critStage === 2) critProbability = 1 / 2; // 50.0%
   else if (critStage >= 3) critProbability = 1.0; // 100.0%
 
-  const isCrit = isAlwaysCrit || Math.random() < critProbability;
+  const isCritBlocked = effectiveDefenderAbility === 'Shell Armor' || effectiveDefenderAbility === 'Battle Armor';
+  const isCrit = !isCritBlocked && (isAlwaysCrit || Math.random() < critProbability);
 
   // Step 1: Base Damage formula
   let damage = Math.floor(
@@ -317,6 +426,9 @@ export function calculateDamage(
   if (move.id === 'freeze_dry' && defenderTypes.includes('Water')) {
     effectiveness *= 4;
   }
+  if (move.id === 'flying_press') {
+    effectiveness *= getTypeEffectiveness('Flying', defenderTypes);
+  }
 
   // Type-resist Berries
   const resistBerries: Record<string, string> = {
@@ -330,13 +442,13 @@ export function calculateDamage(
 
   damage = Math.floor(damage * effectiveness);
 
-  // Step 7: Burn Penalty (0.5x multiplier for physical attacks when burned)
-  if (attacker.status === 'Burn' && move.category === 'Physical' && attacker.ability !== 'Guts') {
+  // Step 7: Burn Penalty (0.5x multiplier for physical attacks when burned; Facade & Guts ignore burn)
+  if (attacker.status === 'Burn' && move.category === 'Physical' && attacker.ability !== 'Guts' && move.id !== 'facade') {
     damage = Math.floor(damage * 0.5);
   }
 
-  // Step 7.5: Aurora Veil / Reflect / Light Screen damage reduction (Bypassed by Infiltrator)
-  const bypassScreens = attacker.ability === 'Infiltrator';
+  // Step 7.5: Aurora Veil / Reflect / Light Screen damage reduction (Bypassed by Infiltrator, Brick Break, Psychic Fangs)
+  const bypassScreens = attacker.ability === 'Infiltrator' || move.id === 'brick_break' || move.id === 'psychic_fangs';
   if (!bypassScreens) {
     if ((isDefenderAuroraVeilActive || field?.auroraVeil) && effectiveness > 0) {
       damage = Math.floor(damage * (format === 'Doubles' ? 0.66 : 0.5));
@@ -347,24 +459,11 @@ export function calculateDamage(
     }
   }
 
-  // Multiscale Ability (Halves damage when defender is at full HP)
-  if (effectiveDefenderAbility === 'Multiscale' && defender.currentHp >= defender.maxStats.hp && effectiveness > 0) {
-    damage = Math.floor(damage * 0.5);
-  }
+  damage = applyDefenderAbilityReduction(damage, effectiveDefenderAbility, defender, move, moveType, effectiveness);
 
-  // Punk Rock (Defender takes 50% damage from sound moves)
-  if (effectiveDefenderAbility === 'Punk Rock' && isSoundMove(move) && effectiveness > 0) {
-    damage = Math.floor(damage * 0.5);
-  }
-
-  // Thick Fat (Defender takes 50% damage from Fire and Ice attacks)
-  if (effectiveDefenderAbility === 'Thick Fat' && (moveType === 'Fire' || moveType === 'Ice') && effectiveness > 0) {
-    damage = Math.floor(damage * 0.5);
-  }
-
-  // Heatproof (Defender takes 50% damage from Fire attacks)
-  if (effectiveDefenderAbility === 'Heatproof' && moveType === 'Fire' && effectiveness > 0) {
-    damage = Math.floor(damage * 0.5);
+  // Friend Guard: Reduces damage taken by allies by 25% in Doubles
+  if (field?.friendGuard && effectiveness > 0) {
+    damage = Math.floor(damage * 0.75);
   }
 
   // Step 7.8: Glaive Rush vulnerability (defender takes 2x double damage)
@@ -423,6 +522,8 @@ export interface CalcFieldConditions {
   reflect?: boolean;
   lightScreen?: boolean;
   auroraVeil?: boolean;
+  fairyAura?: boolean;
+  friendGuard?: boolean;
 }
 
 export function calculateDamageSpread(
@@ -493,6 +594,20 @@ export function calculateDamageSpread(
     };
   }
 
+  if (move.id === 'seismic_toss' || move.id === 'night_shade') {
+    const isImmune = move.id === 'seismic_toss'
+      ? (defenderTypes.includes('Ghost') && attacker.ability !== 'Scrappy')
+      : defenderTypes.includes('Normal');
+    const dmg = isImmune ? 0 : (attacker.level || 50);
+    const pct = Number(((dmg / Math.max(1, defender.maxStats.hp)) * 100).toFixed(1));
+    return {
+      minDamage: dmg, maxDamage: dmg, rolls: new Array(16).fill(dmg), minPercent: pct, maxPercent: pct,
+      effectiveness: isImmune ? 0 : 1, ohkoChance: dmg >= defender.currentHp ? 100 : 0, twoHkoChance: dmg * 2 >= defender.currentHp ? 100 : 0,
+      koVerdict: isImmune ? 'Immune (0%)' : `${pct}% fixed damage`,
+      description: isImmune ? `It doesn't affect ${defender.nickname}...` : `Deals fixed ${dmg} damage`
+    };
+  }
+
   const isMoldBreaker = attacker.ability === 'Mold Breaker';
   const effectiveDefenderAbility = isMoldBreaker ? '' : defender.ability;
 
@@ -509,14 +624,52 @@ export function calculateDamageSpread(
     power = Math.max(1, Math.floor((150 * attacker.currentHp) / attacker.maxStats.hp));
   }
 
-  // Knock Off: 1.5x power if defender has an active held item
-  if (move.id === 'knock_off' && defender.item && !defender.itemConsumed && defender.item !== 'none') {
+  // Knock Off: 1.5x power if defender has a removable held item (Mega Stones cannot be knocked off)
+  if (move.id === 'knock_off' && defender.item && !defender.itemConsumed && defender.item !== 'none' && !isMegaStoneId(defender.item)) {
     power = Math.floor(power * 1.5);
   }
 
-  // Stomping Tantrum: doubles in power (150) if user's last move failed
-  if (move.id === 'stomping_tantrum' && attacker.lastMoveFailed) {
+  // Stomping Tantrum / Temper Flare / Lash Out: doubles in power if user's last move failed
+  if ((move.id === 'stomping_tantrum' || move.id === 'temper_flare' || move.id === 'lash_out') && attacker.lastMoveFailed) {
     power = Math.floor(power * 2);
+  }
+
+  // Facade: doubles power (140) when user is burned, poisoned, or paralyzed
+  if (move.id === 'facade' && (attacker.status === 'Burn' || attacker.status === 'Poison' || attacker.status === 'Paralysis')) {
+    power = Math.floor(power * 2);
+  }
+
+  // Hex: doubles power (130) when target has a status condition
+  if (move.id === 'hex' && defender.status) {
+    power = Math.floor(power * 2);
+  }
+
+  // Venoshock: doubles power (130) when target is poisoned
+  if (move.id === 'venoshock' && defender.status === 'Poison') {
+    power = Math.floor(power * 2);
+  }
+
+  // Acrobatics: doubles power (110) when user holds no active item
+  if (move.id === 'acrobatics' && (!attacker.item || attacker.item === 'none' || attacker.itemConsumed)) {
+    power = Math.floor(power * 2);
+  }
+
+  // Stored Power: +20 base power per positive stat stage on attacker
+  if (move.id === 'stored_power' && attacker.statStages) {
+    const boosts = Object.values(attacker.statStages).reduce((sum, s) => sum + (s > 0 ? s : 0), 0);
+    power = 20 + boosts * 20;
+  }
+
+  // Rising Voltage: doubles power (140) when defender is grounded on Electric Terrain
+  if (move.id === 'rising_voltage' && field?.terrain === 'Electric' && isGrounded(defender)) {
+    power = Math.floor(power * 2);
+  }
+
+  // Gyro Ball: scales with target speed / user speed (capped at 150 BP)
+  if (move.id === 'gyro_ball') {
+    const atkSpe = Math.max(1, Math.floor(attacker.maxStats.speed * getStatStageMultiplier(attacker.statStages?.speed || 0)));
+    const defSpe = Math.max(1, Math.floor(defender.maxStats.speed * getStatStageMultiplier(defender.statStages?.speed || 0)));
+    power = Math.min(150, Math.max(1, Math.floor((25 * defSpe) / atkSpe) + 1));
   }
 
   // Helping Hand ally power boost
@@ -527,6 +680,9 @@ export function calculateDamageSpread(
   // Type-changing abilities
   if (attacker.ability === 'Pixilate' && moveType === 'Normal') {
     moveType = 'Fairy';
+    power = Math.floor(power * 1.2);
+  } else if (attacker.ability === 'Aerilate' && moveType === 'Normal') {
+    moveType = 'Flying';
     power = Math.floor(power * 1.2);
   } else if (attacker.ability === 'Liquid Voice' && isSoundMove(move)) {
     moveType = 'Water';
@@ -560,6 +716,12 @@ export function calculateDamageSpread(
   if (attacker.ability === 'Sharpness' && isSlicingMove(move)) {
     power = Math.floor(power * 1.5);
   }
+  if (attacker.ability === 'Mega Launcher' && isPulseMove(move)) {
+    power = Math.floor(power * 1.5);
+  }
+  if (attacker.item === 'normal_gem' && !attacker.itemConsumed && moveType === 'Normal') {
+    power = Math.floor(power * 1.3);
+  }
   if (attacker.ability === 'Iron Fist' && isPunchMove(move)) {
     power = Math.floor(power * 1.2);
   }
@@ -590,6 +752,9 @@ export function calculateDamageSpread(
   if (field.terrain === 'Psychic' && moveType === 'Psychic' && isGrounded(attacker)) power = Math.floor(power * 1.3);
   if (field.terrain === 'Psychic' && move.id === 'expanding_force' && isGrounded(attacker)) power = Math.floor(power * 1.5);
   if (field.terrain === 'Misty' && moveType === 'Dragon' && isGrounded(defender)) power = Math.floor(power * 0.5);
+  if (moveType === 'Fairy' && (field.fairyAura || attacker.ability === 'Fairy Aura' || defender.ability === 'Fairy Aura')) {
+    power = Math.floor(power * 1.33);
+  }
 
   const atkStatName: 'attack' | 'spAtk' = move.category === 'Physical' ? 'attack' : 'spAtk';
   let defStatName: 'defense' | 'spDef' = move.category === 'Physical' ? 'defense' : 'spDef';
@@ -599,17 +764,21 @@ export function calculateDamageSpread(
     defStatName = 'defense';
   }
 
-  let attackValue = attacker.maxStats[atkStatName] * getStatStageMultiplier(attacker.statStages[atkStatName]);
-  let defenseValue = defender.maxStats[defStatName] * getStatStageMultiplier(defender.statStages[defStatName]);
+  const atkStageMult = effectiveDefenderAbility === 'Unaware' ? 1 : getStatStageMultiplier(attacker.statStages[atkStatName]);
+  const defStageMult = attacker.ability === 'Unaware' ? 1 : getStatStageMultiplier(defender.statStages[defStatName]);
+  let attackValue = attacker.maxStats[atkStatName] * atkStageMult;
+  let defenseValue = defender.maxStats[defStatName] * defStageMult;
 
   // Body Press: Uses Defense stat and Defense stat stages for attacking
   if (move.id === 'body_press') {
-    attackValue = attacker.maxStats.defense * getStatStageMultiplier(attacker.statStages.defense);
+    const bpStageMult = effectiveDefenderAbility === 'Unaware' ? 1 : getStatStageMultiplier(attacker.statStages.defense);
+    attackValue = attacker.maxStats.defense * bpStageMult;
   }
 
   // Foul Play: Uses defender's Attack stat and defender's Attack stat stages
   if (move.id === 'foul_play') {
-    attackValue = defender.maxStats.attack * getStatStageMultiplier(defender.statStages.attack);
+    const fpStageMult = effectiveDefenderAbility === 'Unaware' ? 1 : getStatStageMultiplier(defender.statStages.attack);
+    attackValue = defender.maxStats.attack * fpStageMult;
   }
 
   // Sacred Sword & Darkest Lariat: Ignores defender's positive defense stat stages
@@ -690,6 +859,9 @@ export function calculateDamageSpread(
   if (move.id === 'freeze_dry' && defenderTypes.includes('Water')) {
     effectiveness *= 4;
   }
+  if (move.id === 'flying_press') {
+    effectiveness *= getTypeEffectiveness('Flying', defenderTypes);
+  }
   
   // Type-resist Berries
   const resistBerries: Record<string, string> = {
@@ -706,13 +878,13 @@ export function calculateDamageSpread(
     baseDmg = Math.floor(baseDmg * 1.2);
   }
 
-  // Burn
-  if (attacker.status === 'Burn' && move.category === 'Physical' && attacker.ability !== 'Guts') {
+  // Burn (Facade & Guts ignore burn penalty)
+  if (attacker.status === 'Burn' && move.category === 'Physical' && attacker.ability !== 'Guts' && move.id !== 'facade') {
     baseDmg = Math.floor(baseDmg * 0.5);
   }
 
-  // Screens (Bypassed by Infiltrator)
-  const bypassScreens = attacker.ability === 'Infiltrator';
+  // Screens (Bypassed by Infiltrator, Brick Break, Psychic Fangs)
+  const bypassScreens = attacker.ability === 'Infiltrator' || move.id === 'brick_break' || move.id === 'psychic_fangs';
   if (!bypassScreens) {
     if (field.auroraVeil) {
       baseDmg = Math.floor(baseDmg * (format === 'Doubles' ? 0.66 : 0.5));
@@ -723,24 +895,11 @@ export function calculateDamageSpread(
     }
   }
 
-  // Multiscale Ability (Halves damage when defender is at full HP)
-  if (effectiveDefenderAbility === 'Multiscale' && defender.currentHp >= defender.maxStats.hp && effectiveness > 0) {
-    baseDmg = Math.floor(baseDmg * 0.5);
-  }
+  baseDmg = applyDefenderAbilityReduction(baseDmg, effectiveDefenderAbility, defender, move, moveType, effectiveness);
 
-  // Punk Rock (Defender takes 50% damage from sound moves)
-  if (effectiveDefenderAbility === 'Punk Rock' && isSoundMove(move) && effectiveness > 0) {
-    baseDmg = Math.floor(baseDmg * 0.5);
-  }
-
-  // Thick Fat (Defender takes 50% damage from Fire and Ice attacks)
-  if (effectiveDefenderAbility === 'Thick Fat' && (moveType === 'Fire' || moveType === 'Ice') && effectiveness > 0) {
-    baseDmg = Math.floor(baseDmg * 0.5);
-  }
-
-  // Heatproof (Defender takes 50% damage from Fire attacks)
-  if (effectiveDefenderAbility === 'Heatproof' && moveType === 'Fire' && effectiveness > 0) {
-    baseDmg = Math.floor(baseDmg * 0.5);
+  // Friend Guard: Reduces damage taken by allies by 25%
+  if (field.friendGuard && effectiveness > 0) {
+    baseDmg = Math.floor(baseDmg * 0.75);
   }
 
   if (defender.isGlaiveRushVulnerable) {

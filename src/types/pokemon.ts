@@ -146,7 +146,8 @@ export interface ActivePokemonState {
   proteanUsed?: boolean;
   disabledMoveId?: string;
   disabledMoveTurns?: number;
-  protectType?: 'protect' | 'spiky_shield' | 'kings_shield' | 'wide_guard';
+  protectType?: 'protect' | 'spiky_shield' | 'kings_shield' | 'wide_guard' | 'quick_guard';
+  isBladeForme?: boolean;
   substituteHp?: number;
   isSeeded?: boolean;
   seededBySide?: 'my' | 'opp';
@@ -198,4 +199,6 @@ export interface BattleFieldConditions {
   stealthRockTeam2?: boolean;
   toxicSpikesTeam1?: number;
   toxicSpikesTeam2?: number;
+  wishSlots1?: Record<number, { turns: number; heal: number }>;
+  wishSlots2?: Record<number, { turns: number; heal: number }>;
 }

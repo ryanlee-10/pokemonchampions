@@ -1,21 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Info, Flag, Settings, ScrollText } from 'lucide-react';
 import '../styles/battleview.css';
 import type { ActivePokemonState, BattleAction, BattleFieldConditions, Move } from '../types/pokemon';
 import type { LogMeta } from '../engine/battleEngine';
-import { TYPE_COLORS, TypeBadge } from '../intro/TypeRing';
+import { TypeBadge } from '../intro/TypeRing';
+import { TYPE_COLORS } from '../data/typeColors';
 import { PokeballIcon } from '../app/icons';
 import { getSpriteUrls, STAT_LABEL } from './types';
 import { SwitchScreen } from './SwitchScreen';
 import { BattleInfoModal } from './BattleInfoModal';
 import { BattleOptionsModal } from './BattleOptionsModal';
 import { BattleSidebar } from './BattleSidebar';
-import { BattleProjectile, type ProjectileState } from './BattleProjectile';
+import { BattleProjectile, type ProjectileState, type TargetCoord } from './BattleProjectile';
+import { MegaEvolutionOverlay } from './MegaEvolutionOverlay';
 import { WeatherLayer, TerrainLayer, FieldBadge } from './FieldEffects';
 import { MOVES_DATABASE } from '../data/moves';
-import { useAppStore } from '../app/store';
+import { makesContact, isSoundMove } from '../data/moveFlags';
+import { getTypeEffectiveness } from '../data/typeChart';
+import { useAppStore, animSpeedFactor } from '../app/store';
+import { playSfx } from '../audio/sfx';
 
-export const ARENA_THEMES: Record<string, { name: string; file: string; glow: string }> = {
+const ARENA_THEMES: Record<string, { name: string; file: string; glow: string }> = {
   'Cyber Arena': {
     name: 'Cyber Arena',
     file: '/bgs/cyber_arena.jpg',
@@ -88,23 +93,48 @@ const URGENT_AT = 10;
 
 type Panel = 'MAIN' | 'FIGHT' | 'POKEMON';
 
+const SHORT_STAT: Record<string, string> = {
+  attack: 'Atk',
+  defense: 'Def',
+  spAtk: 'SpA',
+  spDef: 'SpD',
+  speed: 'Spe',
+  accuracy: 'Acc',
+  evasion: 'Eva',
+};
+
+const renderStatStagePills = (mon: ActivePokemonState) => {
+  if (!mon.statStages) return null;
+  const entries = Object.entries(mon.statStages).filter(([, v]) => v !== 0);
+  if (entries.length === 0) return null;
+  return (
+    <div className="bv-plate-stages">
+      {entries.map(([k, v]) => (
+        <span key={k} className={`bv-stage-chip ${v > 0 ? 'up' : 'down'}`}>
+          {v > 0 ? `+${v}` : v} {SHORT_STAT[k] || k}
+        </span>
+      ))}
+    </div>
+  );
+};
+
 /** Strict HP Bar Thresholds: Green 50-100%, Yellow 15-49%, Red 0-14% */
 const hpBand = (pct: number) => (pct >= 50 ? 'ok' : pct >= 15 ? 'mid' : 'low');
 const pctOf = (p: ActivePokemonState) => Math.max(0, Math.round((p.currentHp / p.maxStats.hp) * 100));
 
 /** Showdown animated sprite (front/back) with artwork fallback. */
 const MonSprite: React.FC<{ mon: ActivePokemonState; back?: boolean; className?: string }> = ({ mon, back, className }) => {
-  const urls = getSpriteUrls(mon.species.id);
-  const preferred = mon.isMegaEvolved && mon.activeSpriteUrl ? mon.activeSpriteUrl : (back ? urls.back : urls.front);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [preferred]);
+  const urls = getSpriteUrls(mon.species.id, mon.isMegaEvolved ? mon.nickname : undefined);
+  const preferred = back ? urls.back : urls.front;
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = failedUrl === preferred;
   return (
     <img
       className={className}
       src={failed ? (mon.activeSpriteUrl || mon.species.spriteUrl) : preferred}
       alt={mon.nickname}
       draggable={false}
-      onError={() => setFailed(true)}
+      onError={() => setFailedUrl(preferred)}
     />
   );
 };
@@ -127,11 +157,81 @@ const FightGlyph = () => (
   </svg>
 );
 
+const StatChevronIcon: React.FC<{ dir: 'down' | 'up'; className?: string }> = ({ dir, className }) => (
+  <svg
+    viewBox="0 0 20 18"
+    width="18"
+    height="16"
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+  >
+    {dir === 'down' ? (
+      <>
+        <path
+          d="M3.5 3.5L10 9.5L16.5 3.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity="0.65"
+        />
+        <path
+          d="M3.5 9.2L10 15.2L16.5 9.2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </>
+    ) : (
+      <>
+        <path
+          d="M3.5 14.5L10 8.5L16.5 14.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity="0.65"
+        />
+        <path
+          d="M3.5 8.8L10 2.8L16.5 8.8"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </>
+    )}
+  </svg>
+);
+
+const StatBadgeArrow: React.FC<{ dir: 'down' | 'up' }> = ({ dir }) => (
+  <svg
+    viewBox="0 0 12 12"
+    width="11"
+    height="11"
+    className="bv-stat-badge-arrow"
+    aria-hidden="true"
+    focusable="false"
+  >
+    {dir === 'down' ? (
+      <path d="M2 3.5L6 9L10 3.5H2Z" fill="currentColor" />
+    ) : (
+      <path d="M2 8.5L6 3L10 8.5H2Z" fill="currentColor" />
+    )}
+  </svg>
+);
+
 export const BattleView: React.FC<BattleViewProps> = (props) => {
   const {
     isHost, roomId, turn, opponentName,
     myTeamState, opponentTeamState, myActiveIndices, oppActiveIndices,
-    fieldConditions, activeLogMessage, selectedActorIndex, targetModalMove,
+    fieldConditions, activeLogMessage, selectedActorIndex, pendingActions, targetModalMove,
     isTurnProcessing, isWaitingForOpponentTurn, winner, format,
     onSelectMove, onSelectSwitch, onTargetConfirm, onUndoAction, onExit, onConcede, onShowCalc, onCancelTarget,
     onToggleMega, isMegaChecked, onTimeout,
@@ -144,13 +244,58 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [timeLeft, setTimeLeft] = useState(MOVE_TIME);
 
-  const arenaThemeSetting = useAppStore((s) => s.settings.arenaTheme) || 'Random';
+  const settings = useAppStore((s) => s.settings);
+  const arenaThemeSetting = settings.arenaTheme || 'Random';
   const effectiveTheme = arenaThemeSetting === 'Random' ? getDeterministicArena(roomId || 'champion') : arenaThemeSetting;
   const currentArena = ARENA_THEMES[effectiveTheme] || ARENA_THEMES['Cyber Arena'];
 
   // Stable cinematic battle camera with tactile impact screen shake
   const [projectileState, setProjectileState] = useState<ProjectileState | null>(null);
+  const [megaOverlay, setMegaOverlay] = useState<{
+    key: string;
+    mon: ActivePokemonState;
+    isPlayerSide: boolean;
+    speedFactor: number;
+    reducedMotion: boolean;
+  } | null>(null);
+  const megaOverlayTimerRef = useRef<number | null>(null);
   const [screenShake, setScreenShake] = useState(false);
+  const [impactFlashId, setImpactFlashId] = useState<string | null>(null);
+  const [faintedDoneIds, setFaintedDoneIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => () => {
+    if (megaOverlayTimerRef.current !== null) {
+      window.clearTimeout(megaOverlayTimerRef.current);
+    }
+  }, []);
+
+  // Sync faintedDoneIds when log playback finishes (or when a Pokémon is revived)
+  useEffect(() => {
+    const allMons = [...myTeamState, ...opponentTeamState];
+    if (!activeLogMessage) {
+      setFaintedDoneIds((prev) => {
+        const next = new Set(prev);
+        allMons.forEach((m) => {
+          if (m.currentHp <= 0 || m.isFainted) next.add(m.instanceId);
+          else next.delete(m.instanceId);
+        });
+        return next;
+      });
+    } else {
+      // If any mon was revived mid-turn, remove from faintedDoneIds immediately
+      setFaintedDoneIds((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        allMons.forEach((m) => {
+          if (m.currentHp > 0 && !m.isFainted && next.has(m.instanceId)) {
+            next.delete(m.instanceId);
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
+    }
+  }, [activeLogMessage, myTeamState, opponentTeamState]);
 
   // Opposing PokÃ©mon are "revealed" once they've been sent out at least once.
   const [revealedOppIds, setRevealedOppIds] = useState<Set<string>>(new Set());
@@ -182,6 +327,15 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
     return () => window.clearInterval(id);
   }, [timerRunning]);
 
+  // Resolve matching Mega form for current actor & enforce 1 Mega per team per battle
+  const actorMegaForm = (() => {
+    if (!currentActorPkmn || currentActorPkmn.isMegaEvolved || !currentActorPkmn.species.megaForm) return null;
+    const teamAlreadyMega = myTeamState.some((p) => p.isMegaEvolved) || pendingActions.some((a) => a.megaEvolve);
+    if (teamAlreadyMega) return null;
+    const forms = Array.isArray(currentActorPkmn.species.megaForm) ? currentActorPkmn.species.megaForm : [currentActorPkmn.species.megaForm];
+    return forms.find((mf) => mf.megaStoneId === currentActorPkmn.item) || null;
+  })();
+
   useEffect(() => {
     if (timeLeft === 0 && timerRunning) {
       setPanel('MAIN');
@@ -192,12 +346,42 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'x' || e.key === 'X' || e.key === 'y' || e.key === 'Y') setInfoOpen((o) => !o);
-      if (e.key === 'Escape') { setInfoOpen(false); setPanel('MAIN'); setOptionsOpen(false); setConcedeOpen(false); }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'x' || e.key === 'X' || e.key === 'y' || e.key === 'Y' || e.key === 'Tab') {
+        if (e.key === 'Tab') e.preventDefault();
+        setInfoOpen((o) => !o);
+      }
+      if (e.key === 'Escape') {
+        if (targetModalMove) onCancelTarget();
+        else { setInfoOpen(false); setPanel('MAIN'); setOptionsOpen(false); setConcedeOpen(false); }
+      }
+      if (!canChoose || !currentActorPkmn) return;
+      if (e.key === 'm' || e.key === 'M') {
+        if (actorMegaForm) { playSfx('select'); onToggleMega(); }
+      }
+      if (e.key === 's' || e.key === 'S') {
+        playSfx('select');
+        setPanel((p) => (p === 'POKEMON' ? 'MAIN' : 'POKEMON'));
+      }
+      if (e.key === 'f' || e.key === 'F') {
+        playSfx('select');
+        setPanel('FIGHT');
+      }
+      if (['1', '2', '3', '4'].includes(e.key)) {
+        const idx = Number(e.key) - 1;
+        const uniqueMoves = currentActorPkmn.moves
+          .filter((item, i, arr) => arr.findIndex((x) => x.move.id === item.move.id) === i)
+          .slice(0, 4);
+        const picked = uniqueMoves[idx];
+        if (picked && picked.currentPp > 0) {
+          playSfx('select');
+          onSelectMove(picked.move);
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [canChoose, currentActorPkmn, actorMegaForm, targetModalMove, onCancelTarget, onToggleMega, onSelectMove]);
 
   const urgent = timerRunning && timeLeft <= URGENT_AT;
 
@@ -226,68 +410,330 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
   // Arena coordinates (sprite centres, % of viewport) for each active slot.
   const slotPos = (side: 'my' | 'opp', n: number, count: number) => {
     if (side === 'opp') return { x: count > 1 ? (n === 0 ? 54 : 72) : 63, y: 37 };
-    return { x: count > 1 ? (n === 0 ? 24 : 46) : 36, y: 71 };
+    return { x: count > 1 ? (n === 0 ? 24 : 46) : 36, y: 66 };
   };
 
-  // Attack VFX: user aura -> type projectile (special only) -> type impact on target
+  // Compute live move effectiveness Numeric multiplier against a single target mon
+  const getMoveEffectivenessMult = (move: Move, defMon?: ActivePokemonState): number | null => {
+    if (!defMon || move.category === 'Status' || move.power <= 0) return null;
+    const activeAb = (isMegaChecked && actorMegaForm) ? actorMegaForm.megaAbility : currentActorPkmn?.ability;
+    let mType = move.type;
+    if (activeAb === 'Pixilate' && mType === 'Normal') mType = 'Fairy';
+    else if (activeAb === 'Aerilate' && mType === 'Normal') mType = 'Flying';
+    else if (activeAb === 'Liquid Voice' && isSoundMove(move)) mType = 'Water';
+    else if (move.id === 'weather_ball' && fieldConditions.weather && fieldConditions.weather !== 'Clear') {
+      if (fieldConditions.weather === 'Sun') mType = 'Fire';
+      else if (fieldConditions.weather === 'Rain') mType = 'Water';
+      else if (fieldConditions.weather === 'Sandstorm') mType = 'Rock';
+      else if (fieldConditions.weather === 'Snow') mType = 'Ice';
+    }
+    const defTypes = defMon.activeTypes || defMon.species.types;
+    if (mType === 'Ground' && (defMon.ability === 'Levitate' || defMon.item === 'air_balloon') && activeAb !== 'Mold Breaker') {
+      return 0;
+    }
+    let eff = getTypeEffectiveness(mType, defTypes);
+    if (move.id === 'freeze_dry' && defTypes.includes('Water')) eff *= 4;
+    return eff;
+  };
+
+  // Compute live move effectiveness badge against a specific target mon
+  const getMoveEffectivenessTag = (move: Move, defMon?: ActivePokemonState) => {
+    const eff = getMoveEffectivenessMult(move, defMon);
+    if (eff === null) return null;
+    if (eff === 0) return { label: '0× IMMUNE', cls: 'immune' };
+    if (eff >= 4) return { label: '4× SUPER', cls: 'super' };
+    if (eff >= 2) return { label: '2× SUPER', cls: 'super' };
+    if (eff < 1) return { label: `${eff}× RESIST`, cls: 'resist' };
+    return null;
+  };
+
+  // Compute move card effectiveness badge across all living opponents (Doubles-aware)
+  const getMoveCardEffectivenessTag = (move: Move) => {
+    const livingOpps = oppSlots.filter((s) => s.mon.currentHp > 0).map((s) => s.mon);
+    if (livingOpps.length === 0) return getMoveEffectivenessTag(move, oppSlots[0]?.mon);
+    if (livingOpps.length === 1) return getMoveEffectivenessTag(move, livingOpps[0]);
+    const mults = livingOpps.map((m) => getMoveEffectivenessMult(move, m)).filter((v): v is number => v !== null);
+    if (mults.length === 0) return null;
+    const maxEff = Math.max(...mults);
+    if (maxEff === 0) return { label: '0× IMMUNE', cls: 'immune' };
+    if (maxEff >= 4) return { label: '4× SUPER', cls: 'super' };
+    if (maxEff >= 2) return { label: '2× SUPER', cls: 'super' };
+    if (maxEff < 1) return { label: `${maxEff}× RESIST`, cls: 'resist' };
+    return null;
+  };
+
+  const latestVfxContextRef = useRef({ mySlots, oppSlots, settings });
+  useEffect(() => {
+    latestVfxContextRef.current = { mySlots, oppSlots, settings };
+  });
+
+  // Attack VFX, Mega bursts & Battle SFX synced to log replay
   useEffect(() => {
     if (!activeLogMessage) {
       setProjectileState(null);
       setScreenShake(false);
+      setImpactFlashId(null);
       return;
     }
 
+    const { mySlots: curMySlots, oppSlots: curOppSlots, settings: curSettings } = latestVfxContextRef.current;
     const txt = activeLogMessage.text;
-    const isMoveUsed = txt.includes(' used ') || activeLogMessage.meta?.kind === 'move';
-    const isHitOrDmg = txt.includes(' took ') && txt.includes(' damage');
+    const kind = activeLogMessage.meta?.kind;
+    const spd = animSpeedFactor(curSettings);
+    const triggerShake = (ms = 280) => {
+      if (!curSettings.screenShake || curSettings.reducedMotion) return;
+      setScreenShake(true);
+      return window.setTimeout(() => setScreenShake(false), ms);
+    };
 
+    if (kind === 'mega') {
+      const mIdx = curMySlots.findIndex((s) => s.mon.instanceId === activeLogMessage.meta?.id);
+      const oIdx = curOppSlots.findIndex((s) => s.mon.instanceId === activeLogMessage.meta?.id);
+      const isMine = mIdx >= 0;
+      const targetMon = isMine ? curMySlots[mIdx]?.mon : oIdx >= 0 ? curOppSlots[oIdx]?.mon : undefined;
+      const pos = isMine ? slotPos('my', mIdx, curMySlots.length) : slotPos('opp', Math.max(0, oIdx), curOppSlots.length);
+      playSfx('mega');
+      setProjectileState({
+        phase: 'mega',
+        direction: isMine ? 'to-opp' : 'to-my',
+        moveType: 'Dragon',
+        moveName: 'Mega Evolution',
+        startX: pos.x,
+        startY: pos.y,
+      });
+      if (targetMon) {
+        if (megaOverlayTimerRef.current !== null) {
+          window.clearTimeout(megaOverlayTimerRef.current);
+        }
+        const overlayMs = curSettings.reducedMotion
+          ? Math.max(240, Math.round(420 * spd))
+          : Math.max(480, Math.round(1550 * spd));
+        setMegaOverlay({
+          key: `mega-${targetMon.instanceId}-${txt}`,
+          mon: targetMon,
+          isPlayerSide: isMine,
+          speedFactor: spd,
+          reducedMotion: curSettings.reducedMotion,
+        });
+        megaOverlayTimerRef.current = window.setTimeout(() => {
+          setMegaOverlay(null);
+          megaOverlayTimerRef.current = null;
+        }, overlayMs + 60);
+      }
+      const tShake = triggerShake(340);
+      const shatterAt = Math.round(620 * spd);
+      let tShake2: number | undefined;
+      let tShake2End: number | undefined;
+      if (curSettings.screenShake && !curSettings.reducedMotion) {
+        tShake2 = window.setTimeout(() => {
+          setScreenShake(true);
+          tShake2End = window.setTimeout(() => setScreenShake(false), 260);
+        }, shatterAt);
+      }
+      const tClear = window.setTimeout(() => setProjectileState(null), Math.round(950 * spd));
+      return () => {
+        if (tShake) window.clearTimeout(tShake);
+        if (tShake2) window.clearTimeout(tShake2);
+        if (tShake2End) window.clearTimeout(tShake2End);
+        window.clearTimeout(tClear);
+      };
+    }
+
+    if (kind === 'switch') {
+      const mIdx = curMySlots.findIndex((s) => s.mon.instanceId === activeLogMessage.meta?.id);
+      const oIdx = curOppSlots.findIndex((s) => s.mon.instanceId === activeLogMessage.meta?.id);
+      const isMine = mIdx >= 0;
+      const pos = isMine ? slotPos('my', mIdx, curMySlots.length) : slotPos('opp', Math.max(0, oIdx), curOppSlots.length);
+      playSfx('switch');
+      setProjectileState({
+        phase: 'switch',
+        direction: isMine ? 'to-opp' : 'to-my',
+        moveType: 'Electric',
+        moveName: 'Send Out',
+        startX: pos.x,
+        startY: pos.y,
+      });
+      const tClear = window.setTimeout(() => setProjectileState(null), Math.round(720 * spd));
+      return () => window.clearTimeout(tClear);
+    }
+
+    if (kind === 'stat') {
+      playSfx(activeLogMessage.meta?.dir === 'down' ? 'stat-down' : 'stat-up');
+      return;
+    }
+
+    if (kind === 'heal') {
+      const mIdx = curMySlots.findIndex((s) => s.mon.instanceId === activeLogMessage.meta?.id);
+      const oIdx = curOppSlots.findIndex((s) => s.mon.instanceId === activeLogMessage.meta?.id);
+      if (mIdx >= 0 || oIdx >= 0) {
+        const isMine = mIdx >= 0;
+        const pos = isMine ? slotPos('my', mIdx, curMySlots.length) : slotPos('opp', Math.max(0, oIdx), curOppSlots.length);
+        playSfx('heal');
+        setProjectileState({
+          phase: 'heal',
+          direction: isMine ? 'to-opp' : 'to-my',
+          moveType: 'Grass',
+          moveName: 'Restore HP',
+          startX: pos.x,
+          startY: pos.y,
+        });
+        const tClear = window.setTimeout(() => setProjectileState(null), Math.round(780 * spd));
+        return () => window.clearTimeout(tClear);
+      }
+      playSfx('heal');
+      return;
+    }
+
+    if (kind === 'field') {
+      const lower = txt.toLowerCase();
+      let fieldKind = '';
+      let label = '';
+      if (lower.includes('rain began') || lower.includes('started to rain')) { fieldKind = 'rain'; label = 'HEAVY RAIN'; }
+      else if (lower.includes('sunlight turned harsh')) { fieldKind = 'sun'; label = 'HARSH SUNLIGHT'; }
+      else if (lower.includes('sandstorm kicked up') || lower.includes('sandstorm brewed')) { fieldKind = 'sand'; label = 'SANDSTORM'; }
+      else if (lower.includes('started to snow')) { fieldKind = 'snow'; label = 'SNOWFALL'; }
+      else if (lower.includes('electric current ran')) { fieldKind = 'electric'; label = 'ELECTRIC TERRAIN'; }
+      else if (lower.includes('turned grassy')) { fieldKind = 'grassy'; label = 'GRASSY TERRAIN'; }
+      else if (lower.includes('got weird')) { fieldKind = 'psychic'; label = 'PSYCHIC TERRAIN'; }
+      else if (lower.includes('mist swirled')) { fieldKind = 'misty'; label = 'MISTY TERRAIN'; }
+      if (fieldKind) {
+        playSfx('status');
+        setProjectileState({
+          phase: 'field',
+          direction: 'to-opp',
+          moveType: 'Normal',
+          moveName: label,
+          fieldKind,
+        });
+        const tClear = window.setTimeout(() => setProjectileState(null), Math.round(820 * spd));
+        return () => window.clearTimeout(tClear);
+      }
+      return;
+    }
+
+    if (kind === 'faint' || txt.includes(' fainted')) {
+      playSfx('faint');
+      const faintMon = [...curMySlots, ...curOppSlots]
+        .map((s) => s.mon)
+        .find((m) => (activeLogMessage.meta?.id ? m.instanceId === activeLogMessage.meta.id : txt.includes(`${m.nickname} fainted`)));
+      if (faintMon) {
+        const fid = faintMon.instanceId;
+        const tHide = window.setTimeout(() => {
+          setFaintedDoneIds((prev) => new Set(prev).add(fid));
+        }, Math.round(920 * spd));
+        return () => window.clearTimeout(tHide);
+      }
+      return;
+    }
+
+    const isMoveUsed = txt.includes(' used ') || kind === 'move';
     if (isMoveUsed) {
-      const myIdx = mySlots.findIndex((s) => (activeLogMessage.meta?.id ? s.mon.instanceId === activeLogMessage.meta.id : txt.startsWith(s.mon.nickname)));
-      const oppIdx = oppSlots.findIndex((s) => (activeLogMessage.meta?.id ? s.mon.instanceId === activeLogMessage.meta.id : txt.startsWith(s.mon.nickname)));
+      const myIdx = curMySlots.findIndex((s) => (activeLogMessage.meta?.id ? s.mon.instanceId === activeLogMessage.meta.id : txt.startsWith(s.mon.nickname)));
+      const oppIdx = curOppSlots.findIndex((s) => (activeLogMessage.meta?.id ? s.mon.instanceId === activeLogMessage.meta.id : txt.startsWith(s.mon.nickname)));
       const isMine = myIdx >= 0 && !(oppIdx >= 0 && txt.toLowerCase().includes('opposing'));
 
       const rawMoveName = txt.replace(/^.*? used /, '').replace(/!.*$/, '').trim();
-      const metaMoveId = (activeLogMessage.meta as { moveId?: string } | undefined)?.moveId;
+      const metaMoveId = activeLogMessage.meta?.moveId;
       const moveObj = (metaMoveId ? MOVES_DATABASE[metaMoveId] : undefined)
         || Object.values(MOVES_DATABASE).find((m) => m.name.toLowerCase() === rawMoveName.toLowerCase());
+      const moveId = moveObj?.id || metaMoveId || '';
       const moveType = activeLogMessage.meta?.moveType || moveObj?.type || 'Normal';
       const moveName = moveObj?.name || rawMoveName || 'Attack';
       const category = (moveObj?.category || activeLogMessage.meta?.category || 'Special') as ProjectileState['category'];
       const isStatusMove = category === 'Status';
+      const isContact = moveObj ? makesContact(moveObj) : category === 'Physical';
 
       const start = isMine
-        ? slotPos('my', Math.max(0, myIdx), mySlots.length)
-        : slotPos('opp', Math.max(0, oppIdx), oppSlots.length);
-      const targetList = isMine ? oppSlots : mySlots;
-      const tIdx = Math.max(0, targetList.findIndex((s) => s.mon.currentHp > 0));
-      const end = slotPos(isMine ? 'opp' : 'my', tIdx, targetList.length);
+        ? slotPos('my', Math.max(0, myIdx), curMySlots.length)
+        : slotPos('opp', Math.max(0, oppIdx), curOppSlots.length);
 
+      // Resolve exact target coords from meta.targetIds (handling Singles, Doubles, Spread, Allies & Self)
+      const metaTargets = activeLogMessage.meta?.targetIds;
+      let resolvedTargets: TargetCoord[] = [];
+      let primaryTargetId: string | null = null;
+      if (metaTargets && metaTargets.length > 0) {
+        metaTargets.forEach((tid) => {
+          const mSlot = curMySlots.findIndex((s) => s.mon.instanceId === tid);
+          if (mSlot >= 0) {
+            resolvedTargets.push(slotPos('my', mSlot, curMySlots.length));
+            if (!primaryTargetId) primaryTargetId = tid;
+            return;
+          }
+          const oSlot = curOppSlots.findIndex((s) => s.mon.instanceId === tid);
+          if (oSlot >= 0) {
+            resolvedTargets.push(slotPos('opp', oSlot, curOppSlots.length));
+            if (!primaryTargetId) primaryTargetId = tid;
+          }
+        });
+      }
+      if (resolvedTargets.length === 0) {
+        const targetList = isMine ? curOppSlots : curMySlots;
+        const tIdx = Math.max(0, targetList.findIndex((s) => s.mon.currentHp > 0));
+        resolvedTargets = [slotPos(isMine ? 'opp' : 'my', tIdx, targetList.length)];
+        primaryTargetId = targetList[tIdx]?.mon.instanceId || null;
+      }
+
+      const end = resolvedTargets[0];
       const base: ProjectileState = {
         phase: 'charge',
         direction: isMine ? 'to-opp' : 'to-my',
-        moveType, moveName, category,
-        startX: start.x, startY: start.y, endX: end.x, endY: end.y,
+        moveId,
+        moveType,
+        moveName,
+        category,
+        isContact,
+        startX: start.x,
+        startY: start.y,
+        endX: end.x,
+        endY: end.y,
+        targets: resolvedTargets,
       };
 
       setProjectileState(base);
       const timers: number[] = [];
-      if (isStatusMove) {
-        timers.push(window.setTimeout(() => setProjectileState(null), 750));
+
+      const isShield = ['protect', 'spiky_shield', 'kings_shield', 'wide_guard'].includes(moveId);
+      const isTargetedStatus = ['will_o_wisp', 'thunder_wave', 'toxic', 'sleep_powder', 'spore', 'hypnosis', 'yawn', 'taunt', 'encore', 'disable', 'strength_sap', 'parting_shot'].includes(moveId);
+
+      if (isStatusMove && !isTargetedStatus) {
+        playSfx(isShield ? 'shield' : 'status');
+        timers.push(window.setTimeout(() => setProjectileState(null), Math.round(780 * spd)));
+      } else if (isStatusMove && isTargetedStatus) {
+        playSfx('charge');
+        timers.push(window.setTimeout(() => {
+          playSfx('launch');
+          setProjectileState({ ...base, phase: 'flight' });
+        }, Math.round(160 * spd)));
+        timers.push(window.setTimeout(() => {
+          playSfx('status');
+          setProjectileState({ ...base, phase: 'impact' });
+        }, Math.round(480 * spd)));
+        timers.push(window.setTimeout(() => setProjectileState(null), Math.round(900 * spd)));
       } else {
-        const contact = category === 'Physical';
-        const impactAt = contact ? 260 : 560;
-        if (!contact) timers.push(window.setTimeout(() => setProjectileState({ ...base, phase: 'flight' }), 200));
-        timers.push(window.setTimeout(() => { setScreenShake(true); setProjectileState({ ...base, phase: 'impact' }); }, impactAt));
-        timers.push(window.setTimeout(() => setScreenShake(false), impactAt + 300));
-        timers.push(window.setTimeout(() => setProjectileState(null), impactAt + 520));
+        playSfx('charge');
+        const flightAt = Math.round(150 * spd);
+        const impactAt = Math.round((isContact ? 420 : 500) * spd);
+        timers.push(window.setTimeout(() => {
+          playSfx('launch');
+          setProjectileState({ ...base, phase: 'flight' });
+        }, flightAt));
+        timers.push(window.setTimeout(() => {
+          playSfx('hit');
+          if (curSettings.screenShake && !curSettings.reducedMotion) setScreenShake(true);
+          if (primaryTargetId) setImpactFlashId(primaryTargetId);
+          setProjectileState({ ...base, phase: 'impact' });
+        }, impactAt));
+        timers.push(window.setTimeout(() => {
+          setScreenShake(false);
+          setImpactFlashId(null);
+        }, impactAt + Math.round(320 * spd)));
+        timers.push(window.setTimeout(() => setProjectileState(null), impactAt + Math.round(540 * spd)));
       }
       return () => timers.forEach((t) => window.clearTimeout(t));
-    } else if (isHitOrDmg) {
-      setScreenShake(true);
-      const t = window.setTimeout(() => {
-        setScreenShake(false);
-      }, 280);
-      return () => window.clearTimeout(t);
+    } else if (txt.includes('super effective') || txt.includes('extremely effective')) {
+      playSfx('hit-super');
+    } else if (txt.includes('not very effective')) {
+      playSfx('hit-resist');
     }
   }, [activeLogMessage]);
 
@@ -312,6 +758,168 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
     return 'STAT';
   };
 
+  const renderMonSlot = (side: 'my' | 'opp', idx: number, slotPosIdx: number, count: number, mon: ActivePokemonState) => {
+    const fainting = isFaintingNow(mon);
+    if (mon.currentHp <= 0 && !fainting && faintedDoneIds.has(mon.instanceId)) return null;
+    const isActor = side === 'my' && canChoose && slotPosIdx === selectedActorIndex;
+    const isAttacker = !!activeLogMessage && activeLogMessage.text.startsWith(mon.nickname) && activeLogMessage.text.includes(' used ');
+    const hit = !fainting && (
+      impactFlashId === mon.instanceId ||
+      (!!activeLogMessage && (activeLogMessage.meta?.kind === 'damage' || / took .*damage|lost .*HP|was hit/.test(activeLogMessage.text)) && (activeLogMessage.meta?.id ? activeLogMessage.meta.id === mon.instanceId : activeLogMessage.text.includes(mon.nickname)))
+    );
+    const logMeta = activeLogMessage?.meta;
+    const logText = activeLogMessage?.text ?? '';
+    const logTextLower = logText.toLowerCase();
+    const hasMetaId = Boolean(logMeta?.id);
+    const statTargetMatches =
+      Boolean(activeLogMessage) &&
+      (hasMetaId ? logMeta?.id === mon.instanceId : logText.includes(mon.nickname));
+    const isProtectiveOrNonStatText =
+      logTextLower.includes('prevent') ||
+      logTextLower.includes("won't go") ||
+      logTextLower.includes('immune') ||
+      logTextLower.includes('protected') ||
+      logTextLower.includes('restored') ||
+      logTextLower.includes('fell asleep') ||
+      logTextLower.includes('fell for') ||
+      logTextLower.includes('perish count') ||
+      logTextLower.includes('helping hand');
+    const canInferStatFromText =
+      statTargetMatches &&
+      !logMeta?.kind &&
+      !isProtectiveOrNonStatText;
+
+    const rawStatDrop =
+      !fainting &&
+      statTargetMatches &&
+      (logMeta?.kind === 'stat'
+        ? logMeta.dir === 'down'
+        : canInferStatFromText &&
+          (logTextLower.includes('dropped') ||
+            logTextLower.includes('fell') ||
+            logTextLower.includes('lowered')));
+    const rawStatRaise =
+      !fainting &&
+      statTargetMatches &&
+      (logMeta?.kind === 'stat'
+        ? logMeta.dir === 'up'
+        : canInferStatFromText &&
+          (logTextLower.includes('rose') ||
+            logTextLower.includes('raised') ||
+            logTextLower.includes('boosted')));
+    const statRaise = rawStatRaise;
+    const statDrop = rawStatDrop && !statRaise;
+    const statLabel = getStatLabel(activeLogMessage?.text, activeLogMessage?.meta?.stat);
+    const statDelta =
+      typeof logMeta?.amount === 'number' && logMeta.amount > 0
+        ? logMeta.amount
+        : logTextLower.includes('drastically')
+          ? 3
+          : logTextLower.includes('sharply')
+            ? 2
+            : logTextLower.includes('by 1 stage')
+              ? 1
+              : null;
+    const x = side === 'opp'
+      ? (count > 1 ? (slotPosIdx === 0 ? 54 : 72) : 63)
+      : (count > 1 ? (slotPosIdx === 0 ? 24 : 46) : 36);
+    const top = side === 'opp' ? '47%' : '80%';
+
+    const isEntering = activeLogMessage?.meta?.kind === 'switch' && activeLogMessage.meta.id === mon.instanceId;
+    const isMegaNow = activeLogMessage?.meta?.kind === 'mega' && activeLogMessage.meta.id === mon.instanceId;
+    const isHealingNow = activeLogMessage?.meta?.kind === 'heal' && activeLogMessage.meta.id === mon.instanceId;
+    const healAmt = isHealingNow ? activeLogMessage?.meta?.amount : undefined;
+    const isDmgThisMon = activeLogMessage?.meta?.kind === 'damage' && (
+      activeLogMessage.meta.id === mon.instanceId ||
+      (!activeLogMessage.meta.id && activeLogMessage.text.startsWith(mon.nickname))
+    );
+    const dmgAmt = isDmgThisMon ? activeLogMessage?.meta?.amount : undefined;
+    const dmgEff = isDmgThisMon ? activeLogMessage?.meta?.eff : undefined;
+    const dmgCrit = isDmgThisMon ? activeLogMessage?.meta?.isCrit : undefined;
+    const hitSuper = hit && ((dmgEff !== undefined && dmgEff >= 2) || !!dmgCrit);
+
+    const isTargetable = side === 'opp' && !!targetModalMove && mon.currentHp > 0 && !fainting;
+    const isMegaZ = !!mon.isMegaEvolved && mon.nickname.endsWith(' Z');
+
+    return (
+      <div
+        key={`${side}-${idx}`}
+        className={`bv-mon bv-mon-${side} ${fainting ? 'fainting' : ''} ${isEntering ? 'entering' : ''} ${isMegaNow ? 'mega-transforming' : ''} ${isActor && isDoubles ? 'actor' : ''} ${isAttacker ? 'attacking' : ''} ${hit ? 'hit' : ''} ${hitSuper ? 'hit-super' : ''} ${statDrop ? 'stat-drop' : ''} ${statRaise ? 'stat-raise' : ''} ${mon.isMegaEvolved ? 'mega-evolved' : ''} ${isMegaZ ? 'mega-z' : ''} ${isTargetable ? 'targetable' : ''}`}
+        style={{ left: `${x}%`, top }}
+        onClick={isTargetable ? () => { playSfx('select'); onTargetConfirm(slotPosIdx); } : undefined}
+        title={isTargetable ? `Click to target ${mon.nickname} with ${targetModalMove?.name}` : undefined}
+      >
+        {isTargetable && <div className="bv-target-reticle" aria-hidden />}
+        {mon.isMegaEvolved && <div className="bv-mega-aura" aria-hidden />}
+        <MonSprite mon={mon} back={side === 'my'} className="bv-sprite" />
+        <div className="bv-shadow" />
+        {mon.isProtecting && (
+          <div className={`bv-protect-bubble ${mon.protectType || 'protect'}`} aria-hidden />
+        )}
+        {(mon.substituteHp ?? 0) > 0 && (
+          <div className="bv-sub-doll" title="Substitute Active" aria-hidden>🧸</div>
+        )}
+        {mon.status && !fainting && (
+          <div className={`bv-status-fx st-${mon.status.toLowerCase()}`} aria-hidden>
+            <span /><span /><span />
+          </div>
+        )}
+        {isHealingNow && (
+          <div className="bv-heal-pop" key={`${activeLogMessage?.text}-${healAmt ?? 'h'}`}>
+            <span>{typeof healAmt === 'number' && healAmt > 0 ? `+${healAmt} HP` : '+HP'}</span>
+          </div>
+        )}
+        {isDmgThisMon && typeof dmgAmt === 'number' && dmgAmt > 0 && (
+          <div className={`bv-dmg-pop ${dmgEff && dmgEff >= 2 ? 'super' : dmgEff && dmgEff < 1 ? 'resist' : ''}`} key={`${activeLogMessage?.text}-${dmgAmt}`}>
+            {dmgCrit && <span className="bv-dmg-crit">CRITICAL!</span>}
+            <span className="bv-dmg-num">-{dmgAmt}</span>
+            {dmgEff && dmgEff >= 2 ? (
+              <span className="bv-dmg-eff">SUPER EFFECTIVE!</span>
+            ) : dmgEff && dmgEff > 0 && dmgEff < 1 ? (
+              <span className="bv-dmg-eff">NOT VERY EFFECTIVE</span>
+            ) : null}
+          </div>
+        )}
+        {(statDrop || statRaise) && (
+          <div
+            key={`stat-${statDrop ? 'down' : 'up'}-${activeLogMessage?.text}`}
+            className={`bv-stat-fx ${statDrop ? 'down' : 'up'}`}
+            aria-hidden="true"
+          >
+            <div className="bv-stat-arrows">
+              <StatChevronIcon dir={statDrop ? 'down' : 'up'} className="bv-stat-chev" />
+              <StatChevronIcon dir={statDrop ? 'down' : 'up'} className="bv-stat-chev" />
+              <StatChevronIcon dir={statDrop ? 'down' : 'up'} className="bv-stat-chev" />
+            </div>
+            <div className="bv-stat-badge">
+              <span>{statLabel}</span>
+              {statDelta !== null && (
+                <span className="bv-stat-delta">{statDrop ? `-${statDelta}` : `+${statDelta}`}</span>
+              )}
+              <StatBadgeArrow dir={statDrop ? 'down' : 'up'} />
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const mySideTags: string[] = [];
+  const oppSideTags: string[] = [];
+  if (fieldConditions.tailwindTeam1) mySideTags.push(`💨 Tailwind ${fieldConditions.tailwindTeam1}t`);
+  if (fieldConditions.reflectTeam1) mySideTags.push(`🧱 Reflect ${fieldConditions.reflectTeam1}t`);
+  if (fieldConditions.lightScreenTeam1) mySideTags.push(`✨ Screen ${fieldConditions.lightScreenTeam1}t`);
+  if (fieldConditions.auroraVeilTeam1) mySideTags.push(`❄️ Veil ${fieldConditions.auroraVeilTeam1}t`);
+  if (fieldConditions.stealthRockTeam1) mySideTags.push(`🪨 Rocks`);
+  if (fieldConditions.toxicSpikesTeam1) mySideTags.push(`☠️ T-Spikes×${fieldConditions.toxicSpikesTeam1}`);
+
+  if (fieldConditions.tailwindTeam2) oppSideTags.push(`💨 Tailwind ${fieldConditions.tailwindTeam2}t`);
+  if (fieldConditions.reflectTeam2) oppSideTags.push(`🧱 Reflect ${fieldConditions.reflectTeam2}t`);
+  if (fieldConditions.lightScreenTeam2) oppSideTags.push(`✨ Screen ${fieldConditions.lightScreenTeam2}t`);
+  if (fieldConditions.auroraVeilTeam2) oppSideTags.push(`❄️ Veil ${fieldConditions.auroraVeilTeam2}t`);
+  if (fieldConditions.stealthRockTeam2) oppSideTags.push(`🪨 Rocks`);
+  if (fieldConditions.toxicSpikesTeam2) oppSideTags.push(`☠️ T-Spikes×${fieldConditions.toxicSpikesTeam2}`);
+
   return (
     <div className={`bv-root ${arenaTint}`}>
       {/* ---------- Stable Stadium Arena Viewport ---------- */}
@@ -320,8 +928,26 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
         <div className="bv-stage" aria-hidden>
           <div className="ar-backdrop" style={{ backgroundImage: `url(${currentArena.file})` }} />
           <div className="ar-overlay" />
-          <div className="ar-pad ar-pad-opp" style={{ '--glow': currentArena.glow } as React.CSSProperties} />
-          <div className="ar-pad ar-pad-my" style={{ '--glow': currentArena.glow } as React.CSSProperties} />
+          {oppSlots.map(({ idx }, n) => {
+            const x = oppSlots.length > 1 ? (n === 0 ? 54 : 72) : 63;
+            return (
+              <div
+                key={`pad-opp-${idx}`}
+                className={`ar-pad ar-pad-opp ${oppSlots.length > 1 ? 'doubles' : ''}`}
+                style={{ left: `${x}%`, '--glow': currentArena.glow } as React.CSSProperties}
+              />
+            );
+          })}
+          {mySlots.map(({ idx, i }) => {
+            const x = mySlots.length > 1 ? (i === 0 ? 24 : 46) : 36;
+            return (
+              <div
+                key={`pad-my-${idx}`}
+                className={`ar-pad ar-pad-my ${mySlots.length > 1 ? 'doubles' : ''}`}
+                style={{ left: `${x}%`, '--glow': currentArena.glow } as React.CSSProperties}
+              />
+            );
+          })}
           <TerrainLayer terrain={fieldConditions.terrain} />
         </div>
 
@@ -332,129 +958,97 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
 
         {/* ---------- 2D Showdown Animated Sprites ---------- */}
         <div className="bv-field">
-          {oppSlots.map(({ idx, mon }, n) => {
-            const fainting = isFaintingNow(mon);
-            if (mon.currentHp <= 0 && !fainting) return null;
-            const isAttacker = !!activeLogMessage && activeLogMessage.text.startsWith(mon.nickname) && activeLogMessage.text.includes(' used ');
-            const hit = !fainting && !!activeLogMessage && (activeLogMessage.meta?.kind === 'damage' || / took .*damage|lost .*HP|was hit/.test(activeLogMessage.text)) && (activeLogMessage.meta?.id ? activeLogMessage.meta.id === mon.instanceId : activeLogMessage.text.includes(mon.nickname));
-            const statDrop = (activeLogMessage?.meta?.kind === 'stat' && activeLogMessage.meta.dir === 'down' && (activeLogMessage.meta.id === mon.instanceId || (!activeLogMessage.meta.id && activeLogMessage.text.includes(mon.nickname))))
-              || (!!activeLogMessage && activeLogMessage.text.includes(mon.nickname) && (activeLogMessage.text.includes('dropped') || activeLogMessage.text.includes('fell') || activeLogMessage.text.includes('lowered')));
-            const statRaise = (activeLogMessage?.meta?.kind === 'stat' && activeLogMessage.meta.dir === 'up' && (activeLogMessage.meta.id === mon.instanceId || (!activeLogMessage.meta.id && activeLogMessage.text.includes(mon.nickname))))
-              || (!!activeLogMessage && activeLogMessage.text.includes(mon.nickname) && (activeLogMessage.text.includes('rose') || activeLogMessage.text.includes('raised') || activeLogMessage.text.includes('boosted')));
-            const statLabel = getStatLabel(activeLogMessage?.text, activeLogMessage?.meta?.stat);
-            const x = oppSlots.length > 1 ? (n === 0 ? 54 : 72) : 63;
-            return (
-              <div key={`opp-${idx}`} className={`bv-mon bv-mon-opp ${fainting ? 'fainting' : ''} ${isAttacker ? 'attacking' : ''} ${hit ? 'hit' : ''} ${statDrop ? 'stat-drop' : ''} ${statRaise ? 'stat-raise' : ''}`} style={{ left: `${x}%`, top: '47%' }}>
-                <MonSprite mon={mon} className="bv-sprite" />
-                <div className="bv-shadow" />
-                {statDrop && (
-                  <div className="bv-stat-fx down">
-                    <div className="bv-stat-arrows"><span>â–¼</span><span>â–¼</span><span>â–¼</span></div>
-                    <div className="bv-stat-badge">{statLabel} â–¼</div>
-                  </div>
-                )}
-                {statRaise && (
-                  <div className="bv-stat-fx up">
-                    <div className="bv-stat-arrows"><span>â–²</span><span>â–²</span><span>â–²</span></div>
-                    <div className="bv-stat-badge">{statLabel} â–²</div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          {mySlots.map(({ idx, i, mon }) => {
-            const fainting = isFaintingNow(mon);
-            if (mon.currentHp <= 0 && !fainting) return null;
-            const isActor = canChoose && i === selectedActorIndex;
-            const isAttacker = !!activeLogMessage && activeLogMessage.text.startsWith(mon.nickname) && activeLogMessage.text.includes(' used ');
-            const hit = !fainting && !!activeLogMessage && (activeLogMessage.meta?.kind === 'damage' || / took .*damage|lost .*HP|was hit/.test(activeLogMessage.text)) && (activeLogMessage.meta?.id ? activeLogMessage.meta.id === mon.instanceId : activeLogMessage.text.includes(mon.nickname));
-            const statDrop = (activeLogMessage?.meta?.kind === 'stat' && activeLogMessage.meta.dir === 'down' && (activeLogMessage.meta.id === mon.instanceId || (!activeLogMessage.meta.id && activeLogMessage.text.includes(mon.nickname))))
-              || (!!activeLogMessage && activeLogMessage.text.includes(mon.nickname) && (activeLogMessage.text.includes('dropped') || activeLogMessage.text.includes('fell') || activeLogMessage.text.includes('lowered')));
-            const statRaise = (activeLogMessage?.meta?.kind === 'stat' && activeLogMessage.meta.dir === 'up' && (activeLogMessage.meta.id === mon.instanceId || (!activeLogMessage.meta.id && activeLogMessage.text.includes(mon.nickname))))
-              || (!!activeLogMessage && activeLogMessage.text.includes(mon.nickname) && (activeLogMessage.text.includes('rose') || activeLogMessage.text.includes('raised') || activeLogMessage.text.includes('boosted')));
-            const statLabel = getStatLabel(activeLogMessage?.text, activeLogMessage?.meta?.stat);
-            const x = mySlots.length > 1 ? (i === 0 ? 24 : 46) : 36;
-            return (
-              <div key={`my-${idx}`} className={`bv-mon bv-mon-my ${fainting ? 'fainting' : ''} ${isActor && isDoubles ? 'actor' : ''} ${isAttacker ? 'attacking' : ''} ${hit ? 'hit' : ''} ${statDrop ? 'stat-drop' : ''} ${statRaise ? 'stat-raise' : ''}`} style={{ left: `${x}%`, top: '86%' }}>
-                <MonSprite mon={mon} back className="bv-sprite" />
-                <div className="bv-shadow" />
-                {statDrop && (
-                  <div className="bv-stat-fx down">
-                    <div className="bv-stat-arrows"><span>â–¼</span><span>â–¼</span><span>â–¼</span></div>
-                    <div className="bv-stat-badge">{statLabel} â–¼</div>
-                  </div>
-                )}
-                {statRaise && (
-                  <div className="bv-stat-fx up">
-                    <div className="bv-stat-arrows"><span>â–²</span><span>â–²</span><span>â–²</span></div>
-                    <div className="bv-stat-badge">{statLabel} â–²</div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+          {oppSlots.map(({ idx, mon }, n) => renderMonSlot('opp', idx, n, oppSlots.length, mon))}
+          {mySlots.map(({ idx, i, mon }) => renderMonSlot('my', idx, i, mySlots.length, mon))}
         </div>
       </div>
 
-      {/* ---------- Top-Left Controls: Concede, Options, Calc ---------- */}
+      {/* ---------- Custom Mega Evolution Cinematic Overlay ---------- */}
+      {megaOverlay && (
+        <MegaEvolutionOverlay
+          key={megaOverlay.key}
+          mon={megaOverlay.mon}
+          isPlayerSide={megaOverlay.isPlayerSide}
+          animSpeedFactor={megaOverlay.speedFactor}
+          reducedMotion={megaOverlay.reducedMotion}
+        />
+      )}
+
+      {/* ---------- Top-Left Controls: Forfeit, Options, Calc, Info, Log ---------- */}
       <div className="bv-corner">
         <button className="bv-chip bv-chip-concede" onClick={() => setConcedeOpen(true)} title="Forfeit Battle">
-          <Flag size={15} /> Forfeit
+          <Flag size={14} /> Forfeit
         </button>
         <button className="bv-chip" onClick={() => setOptionsOpen(true)} title="Battle Options">
-          <Settings size={15} /> Options
+          <Settings size={14} /> Options
         </button>
         <button className="bv-chip" onClick={onShowCalc} title="Damage Calculator">
-          <Info size={15} /> Calc
+          <Info size={14} /> Calc
         </button>
+        <button className={`bv-chip ${infoOpen ? 'active' : ''}`} onClick={() => setInfoOpen((o) => !o)} title="Field & Stat Inspector (Tab)">
+          <span>Info</span>
+        </button>
+        <button className={`bv-chip ${sidebarOpen ? 'active' : ''}`} onClick={() => setSidebarOpen((o) => !o)} title="Battle Log & Chat">
+          <ScrollText size={14} /> Log
+        </button>
+      </div>
+
+      {/* ---------- Top-Center Match Clock & Field Badges ---------- */}
+      <div className="bv-top-center">
+        <div className={`bv-timer ${urgent ? 'urgent-pulse' : ''}`}>
+          <span className="bv-turn-tag">TURN {turn + 1}</span>
+          <span className="bv-timer-sep">·</span>
+          <span>TIME</span>
+          <b>{timeLeft}s</b>
+        </div>
+        <FieldBadge field={fieldConditions} />
       </div>
 
       {/* ---------- Opponent HUD (Top Right) ---------- */}
       <div className="bv-opp-hud">
-        {/* Toggle Right Sidebar for Battle Log & Chat */}
-        <button
-          className="bv-sidebar-toggle"
-          onClick={() => setSidebarOpen((o) => !o)}
-          title="Battle Log & Chat"
-        >
-          <ScrollText size={15} />
-          <span>Log & Chat</span>
-        </button>
-
         <div className="bv-opp-plates">
           {oppSlots.map(({ idx, mon }) => {
             const pct = pctOf(mon);
             return (
               <div key={`op-${idx}`} className={`bv-plate bv-plate-opp ${mon.currentHp <= 0 ? 'fainted' : ''}`}>
                 <div className="bv-plate-avatar">
-                  <img className="bv-plate-icon" src={getSpriteUrls(mon.species.id).icon} alt="" onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
+                  <img className="bv-plate-icon" src={getSpriteUrls(mon.species.id, mon.isMegaEvolved ? mon.nickname : undefined).icon} alt="" onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
                 </div>
                 <div className="bv-plate-body">
                   <div className="bv-plate-top">
                     <span className="bv-plate-name">{mon.nickname}</span>
-                    {mon.status && <span className={`bv-status-tag bv-status-${mon.status.toLowerCase()}`}>{mon.status.toUpperCase().slice(0, 3)}</span>}
+                    <div className="bv-plate-tags">
+                      {mon.isMegaEvolved && (
+                        <span
+                          className={`bv-mega-tag ${mon.nickname.endsWith(' Z') ? 'mega-z' : ''}`}
+                          title={mon.nickname.endsWith(' Z') ? 'Z-Mega Evolved' : 'Mega Evolved'}
+                        >
+                          {mon.nickname.endsWith(' Z') ? 'MEGA Z' : 'MEGA'}
+                        </span>
+                      )}
+                      {mon.status && <span className={`bv-status-tag bv-status-${mon.status.toLowerCase()}`}>{mon.status.toUpperCase().slice(0, 3)}</span>}
+                    </div>
                   </div>
                   <div className="bv-hp-row">
-                    <div className="bv-hp"><div className={`bv-hp-fill ${hpBand(pct)}`} style={{ width: `${pct}%` }} /></div>
+                    <div className="bv-hp">
+                      <div className="bv-hp-trail" style={{ width: `${pct}%` }} />
+                      <div className={`bv-hp-fill ${hpBand(pct)}`} style={{ width: `${pct}%` }} />
+                    </div>
                     <span className="bv-hp-pct">{pct}<small>%</small></span>
                   </div>
+                  {renderStatStagePills(mon)}
                 </div>
               </div>
             );
           })}
         </div>
         <div className="bv-opp-balls"><PartyBalls team={opponentTeamState} /></div>
-
-        <div className={`bv-timer ${urgent ? 'urgent-pulse' : ''}`}>
-          <span>MOVE TIME</span>
-          <b>{timeLeft}</b>
-        </div>
-        <button className={`bv-info-btn ${infoOpen ? 'on' : ''}`} onClick={() => setInfoOpen((o) => !o)}>
-          <i>i</i> Battle Info
-        </button>
+        {oppSideTags.length > 0 && (
+          <div className="bv-side-tags">
+            {oppSideTags.map((tag) => <span key={tag} className="bv-side-tag opp">{tag}</span>)}
+          </div>
+        )}
       </div>
-
-      <FieldBadge field={fieldConditions} />
 
       {/* Urgent Timer Pulse Center Alert */}
       {urgent && <div className="bv-urgent" key={timeLeft}>{timeLeft}</div>}
@@ -495,6 +1089,11 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
 
       {/* ---------- Player HUD (Bottom Left) ---------- */}
       <div className="bv-my-hud">
+        {mySideTags.length > 0 && (
+          <div className="bv-side-tags">
+            {mySideTags.map((tag) => <span key={tag} className="bv-side-tag my">{tag}</span>)}
+          </div>
+        )}
         <PartyBalls team={myTeamState} />
         <div className="bv-my-plates">
           {mySlots.map(({ idx, mon }) => {
@@ -503,18 +1102,34 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
             return (
               <div key={`mp-${idx}`} className={`bv-plate bv-plate-my ${isActor ? 'actor' : ''} ${mon.currentHp <= 0 ? 'fainted' : ''}`}>
                 <div className="bv-plate-avatar">
-                  <img className="bv-plate-icon" src={getSpriteUrls(mon.species.id).icon} alt="" onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
+                  <img className="bv-plate-icon" src={getSpriteUrls(mon.species.id, mon.isMegaEvolved ? mon.nickname : undefined).icon} alt="" onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
                 </div>
                 <div className="bv-plate-body">
                   <div className="bv-plate-top">
                     <span className="bv-plate-name">{mon.nickname}</span>
-                    {mon.status && <span className={`bv-status-tag bv-status-${mon.status.toLowerCase()}`}>{mon.status.toUpperCase().slice(0, 3)}</span>}
+                    <div className="bv-plate-tags">
+                      {mon.isMegaEvolved && (
+                        <span
+                          className={`bv-mega-tag ${mon.nickname.endsWith(' Z') ? 'mega-z' : ''}`}
+                          title={mon.nickname.endsWith(' Z') ? 'Z-Mega Evolved' : 'Mega Evolved'}
+                        >
+                          {mon.nickname.endsWith(' Z') ? 'MEGA Z' : 'MEGA'}
+                        </span>
+                      )}
+                      {mon.status && <span className={`bv-status-tag bv-status-${mon.status.toLowerCase()}`}>{mon.status.toUpperCase().slice(0, 3)}</span>}
+                    </div>
                   </div>
                   <div className="bv-hp-row">
-                    <div className="bv-hp"><div className={`bv-hp-fill ${hpBand(pct)}`} style={{ width: `${pct}%` }} /></div>
+                    <div className="bv-hp">
+                      <div className="bv-hp-trail" style={{ width: `${pct}%` }} />
+                      <div className={`bv-hp-fill ${hpBand(pct)}`} style={{ width: `${pct}%` }} />
+                    </div>
                     <span className="bv-hp-pct">{pct}<small>%</small></span>
                   </div>
-                  <div className="bv-hp-num"><b>{mon.currentHp}</b><span> / {mon.maxStats.hp}</span></div>
+                  <div className="bv-plate-bottom-row">
+                    {renderStatStagePills(mon) || <span />}
+                    <div className="bv-hp-num"><b>{mon.currentHp}</b><span> / {mon.maxStats.hp}</span></div>
+                  </div>
                 </div>
               </div>
             );
@@ -522,16 +1137,53 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
         </div>
       </div>
 
-      {/* ---------- Ability Announcement Banner ---------- */}
+      {/* ---------- Ability Announcement Side Bar (Real-Game Cut-In Style) ---------- */}
       {activeLogMessage?.meta?.kind === 'ability' ? (() => {
-        const triggerMon = [...mySlots, ...oppSlots].map(s => s.mon).find(m => m.instanceId === activeLogMessage.meta?.id || activeLogMessage.text.includes(m.nickname));
-        const isMine = triggerMon ? mySlots.some(s => s.mon.instanceId === triggerMon.instanceId) : !activeLogMessage.text.toLowerCase().includes('opposing');
-        const abilityDisplayName = triggerMon?.ability || activeLogMessage.text.replace(/^[^\s]+'s\s*/, '');
+        const allFieldMons = [...mySlots, ...oppSlots].map((s) => s.mon);
+        const metaId = activeLogMessage.meta?.id;
+        const triggerMon =
+          (metaId ? allFieldMons.find((m) => m.instanceId === metaId) : undefined) ||
+          allFieldMons.find((m) => activeLogMessage.text.includes(m.nickname));
+        const isMine = triggerMon
+          ? mySlots.some((s) => s.mon.instanceId === triggerMon.instanceId)
+          : !activeLogMessage.text.toLowerCase().includes('opposing');
+        const abilityDisplayName =
+          triggerMon?.ability ||
+          activeLogMessage.text
+            .replace(/^[^\s']+'s\s+/i, '')
+            .replace(/!.*$/, '')
+            .trim();
+        const primaryType = (triggerMon?.activeTypes || triggerMon?.species.types || ['Normal'])[0];
+        const typeColor = TYPE_COLORS[primaryType] || (isMine ? '#38bdf8' : '#fb7185');
+        const spriteUrls = triggerMon
+          ? getSpriteUrls(triggerMon.species.id, triggerMon.isMegaEvolved ? triggerMon.nickname : undefined)
+          : null;
         return (
-          <div className={`bv-ability-banner ${isMine ? 'mine' : 'theirs'}`} key={activeLogMessage.text}>
-            {triggerMon && <img src={getSpriteUrls(triggerMon.species.id).icon} alt="" className="bv-ability-icon" />}
+          <div
+            className={`bv-ability-banner ${isMine ? 'mine' : 'theirs'}`}
+            style={{ ['--ab-type' as string]: typeColor }}
+            key={`${metaId || 'ab'}-${activeLogMessage.text}`}
+          >
+            <div className="bv-ability-sheen" aria-hidden />
+            {triggerMon && spriteUrls && (
+              <div className="bv-ability-portrait">
+                <img
+                  src={spriteUrls.front}
+                  alt={triggerMon.nickname}
+                  className="bv-ability-sprite"
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    const fb = triggerMon.activeSpriteUrl || triggerMon.species.spriteUrl;
+                    if (fb && img.src !== fb) img.src = fb;
+                  }}
+                />
+              </div>
+            )}
             <div className="bv-ability-text">
-              <span className="bv-ability-name">{triggerMon?.nickname || 'Pokémon'}'s</span>
+              <div className="bv-ability-meta">
+                <span className="bv-ability-name">{triggerMon?.nickname || 'Pokémon'}</span>
+                <span className="bv-ability-tag">ABILITY</span>
+              </div>
               <span className="bv-ability-ability">{abilityDisplayName}</span>
             </div>
           </div>
@@ -551,10 +1203,10 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
           {panel === 'MAIN' && (
             <div className="bv-main-panel">
               <div className="bv-cmd-top-row">
-                {currentActorPkmn.species.megaForm && (
-                  <button onClick={onToggleMega} className={`bv-mega-badge ${isMegaChecked ? 'on' : ''}`}>
+                {actorMegaForm && (
+                  <button onClick={() => { playSfx('select'); onToggleMega(); }} className={`bv-mega-badge ${isMegaChecked ? 'on' : ''}`}>
                     <span className="bv-mega-icon">🧬</span>
-                    <span>{isMegaChecked ? 'Mega Ready' : 'Mega Evolve'}</span>
+                    <span>{isMegaChecked ? `Mega Ready (${actorMegaForm.megaName})` : 'Mega Evolve'}</span>
                   </button>
                 )}
                 {selectedActorIndex > 0 && (
@@ -564,7 +1216,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                 )}
               </div>
               <div className="bv-cmd-bar">
-                <button className="bv-action-btn bv-act-fight" onClick={() => setPanel('FIGHT')}>
+                <button className="bv-action-btn bv-act-fight" onClick={() => { playSfx('select'); setPanel('FIGHT'); }}>
                   <div className="bv-act-icon-wrap">
                     <FightGlyph />
                   </div>
@@ -573,7 +1225,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                     <span className="bv-act-sub">4 Moves</span>
                   </div>
                 </button>
-                <button className="bv-action-btn bv-act-poke" onClick={() => setPanel('POKEMON')}>
+                <button className="bv-action-btn bv-act-poke" onClick={() => { playSfx('select'); setPanel('POKEMON'); }}>
                   <div className="bv-act-icon-wrap">
                     <PokeballIcon size={34} />
                   </div>
@@ -590,17 +1242,26 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
             <div className="bv-moves-panel">
               <div className="bv-moves-header">
                 <span className="bv-moves-title">Choose Attack</span>
-                <button className="bv-moves-close" onClick={() => setPanel('MAIN')}>
-                  <ArrowLeft size={14} /> Back
-                </button>
+                <div className="bv-cmd-top-row">
+                  {actorMegaForm && (
+                    <button onClick={() => { playSfx('select'); onToggleMega(); }} className={`bv-mega-badge ${isMegaChecked ? 'on' : ''}`}>
+                      <span className="bv-mega-icon">🧬</span>
+                      <span>{isMegaChecked ? 'Mega ON' : 'Mega'}</span>
+                    </button>
+                  )}
+                  <button className="bv-moves-close" onClick={() => setPanel('MAIN')}>
+                    <ArrowLeft size={14} /> Back
+                  </button>
+                </div>
               </div>
               <div className="bv-moves-grid">
                 {currentActorPkmn.moves
                   .filter((item, idx, arr) => arr.findIndex((x) => x.move.id === item.move.id) === idx)
                   .slice(0, 4)
-                  .map(({ move, currentPp }) => {
+                  .map(({ move, currentPp }, mIdx) => {
                     const ppPct = Math.round((currentPp / move.maxPp) * 100);
-                    const catIcon = move.category === 'Physical' ? '💥 PHYS' : move.category === 'Special' ? '🌀 SPEC' : '🛡️ STAT';
+                    const catIcon = move.category === 'Physical' ? 'PHYS' : move.category === 'Special' ? 'SPEC' : 'STAT';
+                    const effTag = getMoveCardEffectivenessTag(move);
                     return (
                       <button
                         key={move.id}
@@ -610,14 +1271,20 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                         style={{ ['--tc' as string]: TYPE_COLORS[move.type] || '#888' }}
                       >
                         <div className="bv-move-card-top">
-                          <TypeBadge type={move.type} size={22} />
-                          <span className={`bv-cat-pill ${move.category.toLowerCase()}`}>{catIcon}</span>
+                          <div className="bv-move-type-group">
+                            <span className="bv-key-hint">{mIdx + 1}</span>
+                            <TypeBadge type={move.type} size={20} />
+                          </div>
+                          <div className="bv-move-pills-right">
+                            {effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>}
+                            <span className={`bv-cat-pill ${move.category.toLowerCase()}`}>{catIcon}</span>
+                          </div>
                         </div>
                         <div className="bv-move-card-name">{move.name}</div>
                         <div className="bv-move-card-bottom">
                           <div className="bv-move-card-stats">
                             <span>PWR {move.power > 0 ? move.power : '—'}</span>
-                            <span>ACC {move.accuracy > 0 ? `${move.accuracy}%` : '—'}</span>
+                            <span>ACC {move.accuracy > 0 && move.accuracy <= 100 ? `${move.accuracy}%` : '—'}</span>
                           </div>
                           <div className="bv-move-card-pp">
                             <b>{currentPp}</b>/{move.maxPp}
@@ -662,13 +1329,17 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
             if (!m || m.currentHp <= 0) return null;
             const pct = pctOf(m);
             const band = hpBand(pct);
+            const effTag = targetModalMove ? getMoveEffectivenessTag(targetModalMove, m) : null;
             return (
               <button key={`t-${idx}`} className="bv-target" onClick={() => onTargetConfirm(slot)}>
                 <div className="bv-target-sprite-wrap">
-                  <img src={getSpriteUrls(m.species.id).icon} alt={m.nickname} />
+                  <img src={getSpriteUrls(m.species.id, m.isMegaEvolved ? m.nickname : undefined).icon} alt={m.nickname} />
                 </div>
                 <div className="bv-target-info">
-                  <div className="bv-target-name">{m.nickname}</div>
+                  <div className="bv-target-top-row">
+                    <div className="bv-target-name">{m.nickname}</div>
+                    {effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>}
+                  </div>
                   <div className="bv-target-hp-row">
                     <div className="bv-target-hp-bar">
                       <div className={`bv-hp-fill ${band}`} style={{ width: `${pct}%` }} />

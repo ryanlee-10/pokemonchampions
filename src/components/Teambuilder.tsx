@@ -8,6 +8,8 @@ import { calculateAllStats } from '../engine/statCalc';
 import { Trash2, ArrowLeft, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { ItemSelect } from './ItemSelect';
 
+let nextTbMonSeq = 1;
+const createTbPokemonId = () => `pkmn_${Date.now()}_${nextTbMonSeq++}`;
 
 interface TeambuilderProps {
   team: CustomPokemon[];
@@ -75,7 +77,7 @@ export const Teambuilder: React.FC<TeambuilderProps> = ({ team, onUpdateTeam, on
     if (!spec) return;
 
     const newPkmn: CustomPokemon = {
-      id: `pkmn_${Date.now()}_${Math.random()}`,
+      id: createTbPokemonId(),
       speciesId: spec.id,
       nickname: spec.name,
       level: 50,
