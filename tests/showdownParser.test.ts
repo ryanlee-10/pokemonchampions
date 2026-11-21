@@ -4,7 +4,12 @@ import {
   parseShowdownText,
   exportToShowdown,
   exportTeamToShowdown,
+  validateRegMCTeam,
 } from '../src/utils/showdownParser';
+import { HELD_ITEMS, isItemLockedInRegMC } from '../src/data/items';
+import { buildCpuTeam, chooseCpuTurnActions } from '../src/engine/cpuAi';
+import { makeActiveMon } from './helpers';
+import type { CustomPokemon } from '../src/types/pokemon';
 
 describe('showdownParser — Regulation Set M-C Import & Export', () => {
   it('parses species, nickname, item, ability, level, nature, EVs-to-SP conversion, and moves', () => {
@@ -195,5 +200,216 @@ Jolly Nature
     assert.equal(reparsed.pokemon[0].speciesId, 'salamence');
     assert.equal(reparsed.pokemon[0].item, 'salamencite');
     assert.deepEqual(reparsed.pokemon[0].evs, initial.pokemon[0].evs);
+  });
+
+  it('defines choice_band, choice_specs, and assault_vest in HELD_ITEMS as locked out in Regulation Set M-C', () => {
+    for (const lockedId of ['choice_band', 'choice_specs', 'assault_vest']) {
+      const item = HELD_ITEMS.find((i) => i.id === lockedId);
+      assert.ok(item, `Expected ${lockedId} to exist in HELD_ITEMS`);
+      assert.equal(item.lockedInRegMC, true, `Expected ${lockedId} to have lockedInRegMC: true`);
+      assert.ok(item.lockReason && item.lockReason.length > 0, `Expected ${lockedId} to have a lockReason`);
+      assert.equal(isItemLockedInRegMC(lockedId), true);
+    }
+    assert.equal(isItemLockedInRegMC('choice_scarf'), false);
+    assert.equal(isItemLockedInRegMC('life_orb'), false);
+  });
+
+  it('rejects Choice Band, Choice Specs, and Assault Vest during Showdown import with warnings and resets to none', () => {
+    const paste = `
+Dragonite @ Choice Band
+Ability: Multiscale
+Adamant Nature
+- Extreme Speed
+- Dragon Claw
+- Earthquake
+- Protect
+
+Gholdengo @ Choice Specs
+Ability: Good as Gold
+Modest Nature
+- Make It Rain
+- Shadow Ball
+- Dazzling Gleam
+- Protect
+
+Incineroar @ Assault Vest
+Ability: Intimidate
+Careful Nature
+- Fake Out
+- Flare Blitz
+- Knock Off
+- U-turn
+`;
+    const res = parseShowdownText(paste);
+    assert.equal(res.skipped.length, 0);
+    assert.equal(res.pokemon.length, 3);
+
+    for (const mon of res.pokemon) {
+      assert.equal(mon.item, 'none', `${mon.speciesId} locked item should be reset to none`);
+    }
+
+    assert.ok(
+      res.warnings.some((w) => w.includes('Choice Band') && w.includes('not allowed')),
+      'Should emit warning for Choice Band'
+    );
+    assert.ok(
+      res.warnings.some((w) => w.includes('Choice Specs') && w.includes('not allowed')),
+      'Should emit warning for Choice Specs'
+    );
+    assert.ok(
+      res.warnings.some((w) => w.includes('Assault Vest') && w.includes('not allowed')),
+      'Should emit warning for Assault Vest'
+    );
+  });
+
+  it('flags Choice Band, Choice Specs, and Assault Vest as Locked Item errors in validateRegMCTeam', () => {
+    const makeMon = (id: string, speciesId: string, item: string): CustomPokemon => ({
+      id,
+      speciesId,
+      nickname: speciesId,
+      level: 50,
+      item,
+      ability: 'Intimidate',
+      nature: 'Adamant',
+      evs: { hp: 32, attack: 32, defense: 2, spAtk: 0, spDef: 0, speed: 0 },
+      moves: ['protect', 'earthquake', 'dragon_claw', 'extreme_speed'],
+    });
+
+    for (const [itemId, itemName] of [
+      ['choice_band', 'Choice Band'],
+      ['choice_specs', 'Choice Specs'],
+      ['assault_vest', 'Assault Vest'],
+    ] as const) {
+      const team: CustomPokemon[] = [
+        makeMon('m1', 'dragonite', itemId),
+        makeMon('m2', 'incineroar', 'sitrus_berry'),
+        makeMon('m3', 'rillaboom', 'miracle_seed'),
+        makeMon('m4', 'gholdengo', 'leftovers'),
+      ];
+      const validation = validateRegMCTeam(team, 'Doubles');
+      assert.equal(validation.valid, false, `Team holding ${itemName} must fail Reg M-C validation`);
+      assert.ok(
+        validation.errors.some((e) => e.includes('Locked Item') && e.includes(itemName)),
+        `Expected Locked Item error mentioning ${itemName}, got: ${validation.errors.join('; ')}`
+      );
+    }
+  });
+
+  it('excludes locked Reg M-C items from CPU squads and respects move restrictions, Protect decay, and Doubles friendly fire', () => {
+    for (const archetype of ['balanced', 'rain', 'trick_room', 'mega_offense'] as const) {
+      const cpuSquad = buildCpuTeam(archetype);
+      assert.equal(cpuSquad.length, 6);
+      for (const mon of cpuSquad) {
+        assert.equal(
+          isItemLockedInRegMC(mon.item),
+          false,
+          `CPU ${archetype} ${mon.speciesId} must not hold locked item ${mon.item}`
+        );
+      }
+    }
+
+    // Choice lock & Assault Vest restriction awareness
+    const choiceLocked = {
+      ...makeActiveMon({
+        instanceId: 'cpu_chomp',
+        speciesId: 'garchomp',
+        item: 'choice_scarf',
+        moves: ['earthquake', 'dragon_claw', 'protect', 'swords_dance'],
+      }),
+      lockedMoveId: 'dragon_claw',
+    };
+    const foe = makeActiveMon({
+      instanceId: 'p1_incin',
+      speciesId: 'incineroar',
+      moves: ['flare_blitz', 'protect'],
+    });
+    const choiceActions = chooseCpuTurnActions({
+      cpuTeam: [choiceLocked],
+      cpuActiveIndices: [0],
+      playerTeam: [foe],
+      playerActiveIndices: [0],
+      fieldConditions: { weather: 'Clear', weatherTurns: 0, terrain: 'None', terrainTurns: 0 },
+      format: 'Singles',
+      difficulty: 'smart',
+    });
+    assert.equal(choiceActions[0].moveId, 'dragon_claw', 'CPU must respect Choice lockedMoveId');
+
+    // Consecutive Protect decay awareness
+    const lowHpMon = {
+      ...makeActiveMon({
+        instanceId: 'cpu_low',
+        speciesId: 'garchomp',
+        currentHp: 30,
+        moves: ['protect', 'earthquake'],
+      }),
+      consecutiveProtectCount: 1,
+    };
+    const protectDecayActions = chooseCpuTurnActions({
+      cpuTeam: [lowHpMon],
+      cpuActiveIndices: [0],
+      playerTeam: [foe],
+      playerActiveIndices: [0],
+      fieldConditions: { weather: 'Clear', weatherTurns: 0, terrain: 'None', terrainTurns: 0 },
+      format: 'Singles',
+      difficulty: 'smart',
+    });
+    assert.equal(
+      protectDecayActions[0].moveId,
+      'earthquake',
+      'CPU should avoid spamming consecutive Protect when consecutiveProtectCount >= 1'
+    );
+
+    // Doubles AllAdjacent friendly fire: penalize Earthquake next to grounded weak ally (Incineroar)
+    const eqUser = makeActiveMon({
+      instanceId: 'cpu_eq',
+      speciesId: 'garchomp',
+      moves: ['earthquake', 'stomping_tantrum'],
+    });
+    const groundedAlly = makeActiveMon({
+      instanceId: 'cpu_ally_incin',
+      speciesId: 'incineroar',
+      moves: ['protect'],
+    });
+    const foe2 = makeActiveMon({
+      instanceId: 'p1_meta',
+      speciesId: 'metagross',
+      moves: ['iron_head'],
+    });
+    const ffActions = chooseCpuTurnActions({
+      cpuTeam: [eqUser, groundedAlly],
+      cpuActiveIndices: [0, 1],
+      playerTeam: [foe, foe2],
+      playerActiveIndices: [0, 1],
+      fieldConditions: { weather: 'Clear', weatherTurns: 0, terrain: 'None', terrainTurns: 0 },
+      format: 'Doubles',
+      difficulty: 'smart',
+    });
+    assert.equal(
+      ffActions[0].moveId,
+      'stomping_tantrum',
+      'CPU should avoid Earthquake friendly-fire against grounded Fire-type ally'
+    );
+
+    // Next to Levitate/Flying ally, Earthquake has no friendly fire and should be preferred over single-target
+    const levitateAlly = makeActiveMon({
+      instanceId: 'cpu_ally_rotom',
+      speciesId: 'rotom_wash',
+      ability: 'Levitate',
+      moves: ['protect'],
+    });
+    const safeEqActions = chooseCpuTurnActions({
+      cpuTeam: [eqUser, levitateAlly],
+      cpuActiveIndices: [0, 1],
+      playerTeam: [foe, foe2],
+      playerActiveIndices: [0, 1],
+      fieldConditions: { weather: 'Clear', weatherTurns: 0, terrain: 'None', terrainTurns: 0 },
+      format: 'Doubles',
+      difficulty: 'smart',
+    });
+    assert.equal(
+      safeEqActions[0].moveId,
+      'earthquake',
+      'CPU should freely use Earthquake next to a Levitate ally'
+    );
   });
 });

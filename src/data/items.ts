@@ -3,6 +3,8 @@ export interface HeldItem {
   name: string;
   description: string;
   isMegaStone?: boolean;
+  lockedInRegMC?: boolean;
+  lockReason?: string;
 }
 
 export const HELD_ITEMS: HeldItem[] = [
@@ -49,11 +51,32 @@ export const HELD_ITEMS: HeldItem[] = [
   { id: 'focus_sash', name: 'Focus Sash', description: 'If at full HP, endures a single lethal attack with 1 HP.' },
   { id: 'life_orb', name: 'Life Orb', description: 'Boosts move damage by 30%, but loses 10% max HP per attack.' },
   { id: 'choice_scarf', name: 'Choice Scarf', description: 'Boosts Speed by 50%, but locks into the first move used.' },
+  {
+    id: 'choice_band',
+    name: 'Choice Band',
+    description: 'Boosts Attack by 50%, but locks into the first move used.',
+    lockedInRegMC: true,
+    lockReason: 'Locked out in Regulation Set M-C',
+  },
+  {
+    id: 'choice_specs',
+    name: 'Choice Specs',
+    description: 'Boosts Sp. Atk by 50%, but locks into the first move used.',
+    lockedInRegMC: true,
+    lockReason: 'Locked out in Regulation Set M-C',
+  },
   { id: 'expert_belt', name: 'Expert Belt', description: 'Boosts damage of super-effective attacks by 20%.' },
   { id: 'scope_lens', name: 'Scope Lens', description: 'Increases the holder\'s critical hit ratio by 1 stage.' },
   { id: 'wide_lens', name: 'Wide Lens', description: 'Increases the accuracy of the holder\'s moves by 10%.' },
 
   // --- DEFENSIVE & UTILITY ITEMS ---
+  {
+    id: 'assault_vest',
+    name: 'Assault Vest',
+    description: 'Boosts Sp. Def by 50%, but prevents the use of Status moves.',
+    lockedInRegMC: true,
+    lockReason: 'Locked out in Regulation Set M-C',
+  },
   { id: 'leftovers', name: 'Leftovers', description: 'Restores 1/16th of max HP at the end of every turn.' },
   { id: 'light_clay', name: 'Light Clay', description: 'Extends screen durations (Reflect, Light Screen, Aurora Veil) from 5 to 8 turns.' },
   { id: 'rocky_helmet', name: 'Rocky Helmet', description: 'Inflicts 1/16 max HP recoil on attackers hitting with contact moves.' },
@@ -116,3 +139,8 @@ export const HELD_ITEMS: HeldItem[] = [
   { id: 'babiri_berry', name: 'Babiri Berry', description: 'Halves damage from a super-effective Steel attack.' },
   { id: 'roseli_berry', name: 'Roseli Berry', description: 'Halves damage from a super-effective Fairy attack.' }
 ];
+
+export function isItemLockedInRegMC(itemId: string): boolean {
+  const item = HELD_ITEMS.find((i) => i.id === itemId);
+  return Boolean(item?.lockedInRegMC);
+}

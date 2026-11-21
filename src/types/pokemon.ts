@@ -128,6 +128,8 @@ export interface ActivePokemonState {
   
   status?: 'Burn' | 'Paralysis' | 'Sleep' | 'Poison' | 'Freeze';
   statusTurns?: number;
+  sleepTurns?: number;
+  yawnTurns?: number;
   
   // Moves current PP
   moves: {
@@ -161,6 +163,9 @@ export interface ActivePokemonState {
   lastMoveFailed?: boolean;
   encoreMoveId?: string;
   encoreTurns?: number;
+  lockedMoveId?: string;
+  consecutiveProtectCount?: number;
+  healBlockTurns?: number;
 }
 
 export type BattleFormat = 'Singles' | 'Doubles';
@@ -177,6 +182,7 @@ export interface BattleAction {
   type: 'MOVE' | 'SWITCH';
   moveId?: string;
   targetSlot?: number; // 0 or 1 for enemy active slot, -1 for self, etc.
+  targetAlly?: boolean;
   switchToTeamIndex?: number;
   megaEvolve?: boolean;
 }

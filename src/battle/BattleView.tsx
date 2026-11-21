@@ -1,9 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ArrowLeft, Info, Flag, Settings, ScrollText } from 'lucide-react';
+import { ArrowLeft, Info, Flag, Settings, ScrollText, Gauge, Sparkles } from 'lucide-react';
 import '../styles/battleview.css';
 import type { ActivePokemonState, BattleAction, BattleFieldConditions, Move } from '../types/pokemon';
-import type { LogMeta } from '../engine/battleEngine';
+import {
+  computeEffectiveSpeed,
+  getMoveRestriction,
+  getProtectSuccessRate,
+  canTargetDoublesAlly,
+  PROTECT_MOVE_IDS,
+  type LogMeta,
+} from '../engine/battleEngine';
 import { TypeBadge } from '../intro/TypeRing';
 import { TYPE_COLORS } from '../data/typeColors';
 import { PokeballIcon } from '../app/icons';
@@ -16,10 +23,11 @@ import { BattleProjectile, type ProjectileState, type TargetCoord } from './Batt
 import { MegaEvolutionOverlay } from './MegaEvolutionOverlay';
 import { WeatherLayer, TerrainLayer, FieldBadge } from './FieldEffects';
 import { MOVES_DATABASE } from '../data/moves';
-import { makesContact, isSoundMove } from '../data/moveFlags';
+import { makesContact, isSoundMove, isSlicingMove, isPulseMove, isPunchMove } from '../data/moveFlags';
 import { getTypeEffectiveness } from '../data/typeChart';
 import { useAppStore, animSpeedFactor } from '../app/store';
 import { playSfx } from '../audio/sfx';
+import { GLIDE_EASE, INSTANT_TRANSITION, SNAP_SPRING } from '../motion/presets';
 
 const ARENA_THEMES: Record<string, { name: string; file: string; glow: string }> = {
   'Cyber Arena': {
@@ -77,7 +85,7 @@ export interface BattleViewProps {
   winner: string | null;
   onSelectMove: (move: Move) => void;
   onSelectSwitch: (teamIndex: number) => void;
-  onTargetConfirm: (targetSlot: number) => void;
+  onTargetConfirm: (targetSlot: number, targetAlly?: boolean) => void;
   onUndoAction: () => void;
   onToggleMega: () => void;
   isMegaChecked: boolean;
@@ -94,8 +102,20 @@ const URGENT_AT = 10;
 
 type Panel = 'MAIN' | 'FIGHT' | 'POKEMON';
 
-const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
+const TACTICAL_SPRING = SNAP_SPRING;
+
+const ALLY_HEAL_MOVE_IDS = new Set(['pollen_puff', 'heal_pulse', 'floral_healing', 'life_dew']);
+
+function getMoveFlagBadges(move: Move): string[] {
+  const flags: string[] = [];
+  if (makesContact(move)) flags.push('Contact');
+  if (isSoundMove(move)) flags.push('Sound');
+  if (isSlicingMove(move)) flags.push('Slicing');
+  if (isPulseMove(move)) flags.push('Pulse');
+  if (isPunchMove(move)) flags.push('Punch');
+  if (move.target === 'SpreadEnemies' || move.target === 'AllAdjacent') flags.push('Spread');
+  return flags;
+}
 
 const SHORT_STAT: Record<string, string> = {
   attack: 'Atk',
@@ -256,6 +276,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
   const [concedeOpen, setConcedeOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [timeLeft, setTimeLeft] = useState(MOVE_TIME);
+  const [hoveredMoveId, setHoveredMoveId] = useState<string | null>(null);
 
   const settings = useAppStore((s) => s.settings);
   const prefersReducedMotion = useReducedMotion();
@@ -277,6 +298,10 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
   const [screenShake, setScreenShake] = useState(false);
   const [impactFlashId, setImpactFlashId] = useState<string | null>(null);
   const [faintedDoneIds, setFaintedDoneIds] = useState<Set<string>>(new Set());
+  const [comboFx, setComboFx] = useState<{ key: string; targetId: string; current: number; total: number } | null>(null);
+  const [subCue, setSubCue] = useState<{ key: string; targetId: string; kind: 'hit' | 'shatter' } | null>(null);
+  const lastMoveTargetIdRef = useRef<string | null>(null);
+  const lastDamageTargetIdRef = useRef<string | null>(null);
 
   useEffect(() => () => {
     if (megaOverlayTimerRef.current !== null) {
@@ -361,42 +386,95 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'x' || e.key === 'X' || e.key === 'y' || e.key === 'Y' || e.key === 'Tab') {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === 'Tab' || e.key === 'x' || e.key === 'X' || e.key === 'y' || e.key === 'Y') {
         if (e.key === 'Tab') e.preventDefault();
         setInfoOpen((o) => !o);
+        return;
       }
+
+      if (e.key === 'l' || e.key === 'L') {
+        setSidebarOpen((o) => !o);
+        return;
+      }
+
       if (e.key === 'Escape') {
-        if (targetModalMove) onCancelTarget();
-        else { setInfoOpen(false); setPanel('MAIN'); setOptionsOpen(false); setConcedeOpen(false); }
+        if (concedeOpen) { setConcedeOpen(false); return; }
+        if (optionsOpen) { setOptionsOpen(false); return; }
+        if (infoOpen) { setInfoOpen(false); return; }
+        if (sidebarOpen) { setSidebarOpen(false); return; }
+        if (targetModalMove) { onCancelTarget(); return; }
+        if (panel !== 'MAIN') { setPanel('MAIN'); return; }
+        if (selectedActorIndex > 0) { onUndoAction(); }
+        return;
       }
+
       if (!canChoose || !currentActorPkmn) return;
+
       if (e.key === 'm' || e.key === 'M') {
-        if (actorMegaForm) { playSfx('select'); onToggleMega(); }
+        if (actorMegaForm) {
+          playSfx('select');
+          onToggleMega();
+        }
+        return;
       }
+
       if (e.key === 's' || e.key === 'S') {
-        playSfx('select');
-        setPanel((p) => (p === 'POKEMON' ? 'MAIN' : 'POKEMON'));
+        if (panel === 'MAIN' || panel === 'POKEMON') {
+          playSfx('select');
+          setPanel((p) => (p === 'POKEMON' ? 'MAIN' : 'POKEMON'));
+        }
+        return;
       }
+
       if (e.key === 'f' || e.key === 'F') {
         playSfx('select');
         setPanel('FIGHT');
+        return;
       }
-      if (['1', '2', '3', '4'].includes(e.key)) {
+
+      if (['1', '2', '3', '4'].includes(e.key) && (panel === 'FIGHT' || panel === 'MAIN')) {
         const idx = Number(e.key) - 1;
         const uniqueMoves = currentActorPkmn.moves
           .filter((item, i, arr) => arr.findIndex((x) => x.move.id === item.move.id) === i)
           .slice(0, 4);
         const picked = uniqueMoves[idx];
-        if (picked && picked.currentPp > 0) {
+        if (!picked) return;
+        const restriction = getMoveRestriction(currentActorPkmn, picked.move.id);
+        if (!restriction.blocked) {
           playSfx('select');
           onSelectMove(picked.move);
+        } else if (panel === 'MAIN') {
+          setPanel('FIGHT');
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [canChoose, currentActorPkmn, actorMegaForm, targetModalMove, onCancelTarget, onToggleMega, onSelectMove]);
+  }, [
+    canChoose,
+    currentActorPkmn,
+    actorMegaForm,
+    targetModalMove,
+    panel,
+    concedeOpen,
+    optionsOpen,
+    infoOpen,
+    sidebarOpen,
+    selectedActorIndex,
+    onCancelTarget,
+    onUndoAction,
+    onToggleMega,
+    onSelectMove,
+  ]);
 
   const urgent = timerRunning && timeLeft <= URGENT_AT;
 
@@ -421,6 +499,70 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
   const mySlots = myActiveIndices.map((idx, i) => ({ idx, i, mon: myTeamState[idx] })).filter((s) => s.mon);
 
   const isDoubles = format === 'Doubles' || mySlots.length > 1 || oppSlots.length > 1;
+  const isTrickRoomActive = (fieldConditions.trickRoom ?? 0) > 0;
+
+  // Live Dynamic Speed-Order Strip entries sorted by effective Speed (inverted under Trick Room)
+  const speedOrderEntries = useMemo(() => {
+    const activeMy = myActiveIndices
+      .map((idx, slotIdx) => ({ side: 'my' as const, slotIdx, mon: myTeamState[idx] }))
+      .filter((e) => e.mon && !e.mon.isFainted && e.mon.currentHp > 0);
+    const activeOpp = oppActiveIndices
+      .map((idx, slotIdx) => ({ side: 'opp' as const, slotIdx, mon: opponentTeamState[idx] }))
+      .filter((e) => e.mon && !e.mon.isFainted && e.mon.currentHp > 0);
+
+    const allActive = [...activeMy, ...activeOpp];
+    const cloudNineActive = allActive.some((e) => e.mon.ability === 'Cloud Nine');
+    const actorId = currentActorPkmn?.instanceId;
+
+    const scored = allActive.map((entry) => {
+      const isTeam1 = entry.side === 'my' ? mySide === 1 : mySide !== 1;
+      const megaAction: BattleAction | undefined =
+        entry.side === 'my' && isMegaChecked && actorId && entry.mon.instanceId === actorId
+          ? {
+              playerId: isHost ? 'host' : 'guest',
+              actorIndex: selectedActorIndex,
+              type: 'MOVE',
+              megaEvolve: true,
+            }
+          : undefined;
+      const speed = computeEffectiveSpeed(
+        entry.mon,
+        fieldConditions,
+        isTeam1,
+        cloudNineActive,
+        megaAction,
+        entry.side === 'my' ? myTeamState : opponentTeamState
+      );
+      const hasTailwind = isTeam1
+        ? Boolean(fieldConditions.tailwindTeam1 && fieldConditions.tailwindTeam1 > 0)
+        : Boolean(fieldConditions.tailwindTeam2 && fieldConditions.tailwindTeam2 > 0);
+      return {
+        ...entry,
+        speed,
+        hasTailwind,
+      };
+    });
+
+    return scored.sort((a, b) => {
+      if (a.speed !== b.speed) {
+        return isTrickRoomActive ? a.speed - b.speed : b.speed - a.speed;
+      }
+      if (a.side !== b.side) return a.side === 'my' ? -1 : 1;
+      return a.slotIdx - b.slotIdx;
+    });
+  }, [
+    myActiveIndices,
+    oppActiveIndices,
+    myTeamState,
+    opponentTeamState,
+    fieldConditions,
+    mySide,
+    isMegaChecked,
+    currentActorPkmn?.instanceId,
+    isHost,
+    selectedActorIndex,
+    isTrickRoomActive,
+  ]);
 
   // Arena coordinates (sprite centres, % of viewport) for each active slot.
   const slotPos = (side: 'my' | 'opp', n: number, count: number) => {
@@ -477,29 +619,159 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
     return null;
   };
 
-  const latestVfxContextRef = useRef({ mySlots, oppSlots, settings });
+  const latestVfxContextRef = useRef({ mySlots, oppSlots, settings, reducedMotion });
   useEffect(() => {
-    latestVfxContextRef.current = { mySlots, oppSlots, settings };
+    latestVfxContextRef.current = { mySlots, oppSlots, settings, reducedMotion };
   });
 
-  // Attack VFX, Mega bursts & Battle SFX synced to log replay
+  // Attack VFX, Mega bursts, Multi-Hit Combos, Shield/Sub FX & Battle SFX synced to log replay
   useEffect(() => {
     if (!activeLogMessage) {
       setProjectileState(null);
       setScreenShake(false);
       setImpactFlashId(null);
+      setComboFx(null);
+      setSubCue(null);
       return;
     }
 
-    const { mySlots: curMySlots, oppSlots: curOppSlots, settings: curSettings } = latestVfxContextRef.current;
+    const {
+      mySlots: curMySlots,
+      oppSlots: curOppSlots,
+      settings: curSettings,
+      reducedMotion: isReduced,
+    } = latestVfxContextRef.current;
     const txt = activeLogMessage.text;
     const kind = activeLogMessage.meta?.kind;
     const spd = animSpeedFactor(curSettings);
     const triggerShake = (ms = 280) => {
-      if (!curSettings.screenShake || curSettings.reducedMotion) return;
+      if (!curSettings.screenShake || isReduced) return;
       setScreenShake(true);
       return window.setTimeout(() => setScreenShake(false), ms);
     };
+
+    const resolveMonSlotPos = (preferredId?: string, textHint?: string) => {
+      const mIdx = curMySlots.findIndex((s) =>
+        preferredId ? s.mon.instanceId === preferredId : Boolean(textHint && textHint.includes(s.mon.nickname))
+      );
+      if (mIdx >= 0) {
+        return {
+          mon: curMySlots[mIdx].mon,
+          isMine: true,
+          pos: slotPos('my', mIdx, curMySlots.length),
+        };
+      }
+      const oIdx = curOppSlots.findIndex((s) =>
+        preferredId ? s.mon.instanceId === preferredId : Boolean(textHint && textHint.includes(s.mon.nickname))
+      );
+      if (oIdx >= 0) {
+        return {
+          mon: curOppSlots[oIdx].mon,
+          isMine: false,
+          pos: slotPos('opp', oIdx, curOppSlots.length),
+        };
+      }
+      return null;
+    };
+
+    if (kind === 'damage') {
+      const dmgTarget = resolveMonSlotPos(activeLogMessage.meta?.id, txt);
+      if (dmgTarget) lastDamageTargetIdRef.current = dmgTarget.mon.instanceId;
+    }
+
+    // Multi-Hit Combo Counter ("Hit N time(s)!")
+    const multiHitMatch = /Hit (\d+) time\(s\)!/i.exec(txt);
+    if (multiHitMatch) {
+      const totalHits = Number(multiHitMatch[1]);
+      if (totalHits >= 2) {
+        const targetId =
+          activeLogMessage.meta?.id ||
+          lastDamageTargetIdRef.current ||
+          lastMoveTargetIdRef.current ||
+          curOppSlots.find((s) => s.mon.currentHp > 0)?.mon.instanceId ||
+          null;
+        if (targetId) {
+          const comboKey = `combo-${targetId}-${totalHits}-${txt}`;
+          if (isReduced) {
+            setComboFx({ key: comboKey, targetId, current: totalHits, total: totalHits });
+            const tClear = window.setTimeout(() => setComboFx(null), Math.round(760 * spd));
+            return () => window.clearTimeout(tClear);
+          }
+          const timers: number[] = [];
+          const startCount = 2;
+          const steps = totalHits - startCount + 1;
+          const stepDelay = Math.max(70, Math.round((460 / Math.max(1, steps)) * spd));
+          for (let hit = startCount; hit <= totalHits; hit++) {
+            const delay = (hit - startCount) * stepDelay;
+            timers.push(
+              window.setTimeout(() => {
+                setComboFx({ key: comboKey, targetId, current: hit, total: totalHits });
+                if (hit === totalHits) playSfx('hit');
+              }, delay)
+            );
+          }
+          timers.push(
+            window.setTimeout(() => setComboFx(null), steps * stepDelay + Math.round(340 * spd))
+          );
+          return () => timers.forEach((t) => window.clearTimeout(t));
+        }
+      }
+      return;
+    }
+
+    // Protect / Wide Guard Hexagonal Shield Block Ripple
+    if (/protected itself!|Wide Guard protected/i.test(txt)) {
+      const isWideGuard = /Wide Guard/i.test(txt);
+      const blocked = resolveMonSlotPos(activeLogMessage.meta?.id, txt);
+      if (blocked) {
+        playSfx('shield');
+        setProjectileState({
+          phase: 'shield-block',
+          direction: blocked.isMine ? 'to-my' : 'to-opp',
+          moveId: isWideGuard ? 'wide_guard' : 'protect',
+          moveType: 'Ice',
+          moveName: isWideGuard ? 'WIDE GUARD!' : 'PROTECTED!',
+          startX: blocked.pos.x,
+          startY: blocked.pos.y,
+        });
+        const tClear = window.setTimeout(() => setProjectileState(null), Math.round(740 * spd));
+        return () => window.clearTimeout(tClear);
+      }
+      return;
+    }
+
+    // Substitute Doll Hit / Shatter Cue
+    const isSubShatter = /substitute.*faded/i.test(txt);
+    const isSubHit = !isSubShatter && (/substitute took .*damage/i.test(txt) || /substitute blocked/i.test(txt));
+    if (isSubShatter || isSubHit) {
+      const subTarget = resolveMonSlotPos(activeLogMessage.meta?.id, txt);
+      if (subTarget) {
+        playSfx(isSubShatter ? 'hit-super' : 'hit-resist');
+        setSubCue({
+          key: `sub-${subTarget.mon.instanceId}-${txt}`,
+          targetId: subTarget.mon.instanceId,
+          kind: isSubShatter ? 'shatter' : 'hit',
+        });
+        setProjectileState({
+          phase: isSubShatter ? 'sub-shatter' : 'sub-hit',
+          direction: subTarget.isMine ? 'to-my' : 'to-opp',
+          moveType: 'Grass',
+          moveName: isSubShatter ? 'SUB SHATTERED!' : 'SUB BLOCKED!',
+          startX: subTarget.pos.x,
+          startY: subTarget.pos.y,
+        });
+        const tShake = isSubShatter ? triggerShake(260) : undefined;
+        const tClear = window.setTimeout(() => {
+          setProjectileState(null);
+          setSubCue(null);
+        }, Math.round(780 * spd));
+        return () => {
+          if (tShake) window.clearTimeout(tShake);
+          window.clearTimeout(tClear);
+        };
+      }
+      return;
+    }
 
     if (kind === 'mega') {
       const mIdx = curMySlots.findIndex((s) => s.mon.instanceId === activeLogMessage.meta?.id);
@@ -688,6 +960,8 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
         primaryTargetId = targetList[tIdx]?.mon.instanceId || null;
       }
 
+      if (primaryTargetId) lastMoveTargetIdRef.current = primaryTargetId;
+
       const end = resolvedTargets[0];
       const base: ProjectileState = {
         phase: 'charge',
@@ -707,7 +981,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
       setProjectileState(base);
       const timers: number[] = [];
 
-      const isShield = ['protect', 'spiky_shield', 'kings_shield', 'wide_guard'].includes(moveId);
+      const isShield = PROTECT_MOVE_IDS.has(moveId);
       const isTargetedStatus = ['will_o_wisp', 'thunder_wave', 'toxic', 'sleep_powder', 'spore', 'hypnosis', 'yawn', 'taunt', 'encore', 'disable', 'strength_sap', 'parting_shot'].includes(moveId);
 
       if (isStatusMove && !isTargetedStatus) {
@@ -853,30 +1127,71 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
     const dmgCrit = isDmgThisMon ? activeLogMessage?.meta?.isCrit : undefined;
     const hitSuper = hit && ((dmgEff !== undefined && dmgEff >= 2) || !!dmgCrit);
 
-    const isTargetable = side === 'opp' && !!targetModalMove && mon.currentHp > 0 && !fainting;
+    const allowAllyTarget = isDoubles && !!targetModalMove && canTargetDoublesAlly(targetModalMove.id);
+    const allowEnemyTarget = !!targetModalMove && (targetModalMove.target === 'SingleEnemy' || !allowAllyTarget);
+    const isTargetableEnemy = side === 'opp' && allowEnemyTarget && mon.currentHp > 0 && !fainting;
+    const isTargetableAlly =
+      side === 'my' &&
+      allowAllyTarget &&
+      mon.currentHp > 0 &&
+      !fainting &&
+      mon.instanceId !== currentActorPkmn?.instanceId;
+    const isTargetable = isTargetableEnemy || isTargetableAlly;
     const isMegaZ = !!mon.isMegaEvolved && mon.nickname.endsWith(' Z');
+    const activeCombo = comboFx && comboFx.targetId === mon.instanceId ? comboFx : null;
+    const activeSubCue = subCue && subCue.targetId === mon.instanceId ? subCue : null;
+    const showSubDoll = (mon.substituteHp ?? 0) > 0 || activeSubCue?.kind === 'shatter';
 
     return (
       <div
         key={`${side}-${idx}`}
-        className={`bv-mon bv-mon-${side} ${fainting ? 'fainting' : ''} ${isEntering ? 'entering' : ''} ${isMegaNow ? 'mega-transforming' : ''} ${isActor && isDoubles ? 'actor' : ''} ${isAttacker ? 'attacking' : ''} ${hit ? 'hit' : ''} ${hitSuper ? 'hit-super' : ''} ${statDrop ? 'stat-drop' : ''} ${statRaise ? 'stat-raise' : ''} ${mon.isMegaEvolved ? 'mega-evolved' : ''} ${isMegaZ ? 'mega-z' : ''} ${isTargetable ? 'targetable' : ''}`}
+        className={`bv-mon bv-mon-${side} ${fainting ? 'fainting' : ''} ${isEntering ? 'entering' : ''} ${isMegaNow ? 'mega-transforming' : ''} ${isActor && isDoubles ? 'actor' : ''} ${isAttacker ? 'attacking' : ''} ${hit ? 'hit' : ''} ${hitSuper ? 'hit-super' : ''} ${statDrop ? 'stat-drop' : ''} ${statRaise ? 'stat-raise' : ''} ${mon.isMegaEvolved ? 'mega-evolved' : ''} ${isMegaZ ? 'mega-z' : ''} ${isTargetable ? 'targetable' : ''} ${isTargetableAlly ? 'targetable-ally' : ''}`}
         style={{ left: `${x}%`, top }}
-        onClick={isTargetable ? () => { playSfx('select'); onTargetConfirm(slotPosIdx); } : undefined}
-        title={isTargetable ? `Click to target ${mon.nickname} with ${targetModalMove?.name}` : undefined}
+        onClick={
+          isTargetable
+            ? () => {
+                playSfx('select');
+                onTargetConfirm(slotPosIdx, isTargetableAlly);
+              }
+            : undefined
+        }
+        title={
+          isTargetable
+            ? `Click to target ${isTargetableAlly ? 'ally ' : ''}${mon.nickname} with ${targetModalMove?.name}`
+            : undefined
+        }
       >
-        {isTargetable && <div className="bv-target-reticle" aria-hidden />}
+        {isTargetable && <div className={`bv-target-reticle ${isTargetableAlly ? 'ally' : ''}`} aria-hidden />}
         {mon.isMegaEvolved && <div className="bv-mega-aura" aria-hidden />}
         <MonSprite mon={mon} back={side === 'my'} className="bv-sprite" />
         <div className="bv-shadow" />
         {mon.isProtecting && (
           <div className={`bv-protect-bubble ${mon.protectType || 'protect'}`} aria-hidden />
         )}
-        {(mon.substituteHp ?? 0) > 0 && (
-          <div className="bv-sub-doll" title="Substitute Active" aria-hidden>🧸</div>
+        {showSubDoll && (
+          <div
+            className={`bv-sub-doll ${activeSubCue ? `sub-${activeSubCue.kind}` : ''}`}
+            title="Substitute Active"
+            aria-hidden
+          >
+            🧸
+          </div>
         )}
         {mon.status && !fainting && (
           <div className={`bv-status-fx st-${mon.status.toLowerCase()}`} aria-hidden>
             <span /><span /><span />
+          </div>
+        )}
+        {activeCombo && (
+          <div
+            className="bv-combo-pop"
+            key={`${activeCombo.key}-${activeCombo.current}`}
+            aria-hidden
+          >
+            <span className="bv-combo-count">×{activeCombo.current}</span>
+            <span className="bv-combo-sub">
+              {activeCombo.current === activeCombo.total ? 'HITS!' : 'COMBO'}
+            </span>
           </div>
         )}
         {isHealingNow && (
@@ -1002,13 +1317,55 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
         </button>
         <button className={`bv-chip ${infoOpen ? 'active' : ''}`} onClick={() => setInfoOpen((o) => !o)} title="Field & Stat Inspector (Tab)">
           <span>Info</span>
+          <kbd className="bv-kbd-hint">Tab</kbd>
         </button>
-        <button className={`bv-chip ${sidebarOpen ? 'active' : ''}`} onClick={() => setSidebarOpen((o) => !o)} title="Battle Log & Chat">
+        <button className={`bv-chip ${sidebarOpen ? 'active' : ''}`} onClick={() => setSidebarOpen((o) => !o)} title="Battle Log & Chat (L)">
           <ScrollText size={14} /> Log
+          <kbd className="bv-kbd-hint">L</kbd>
         </button>
       </div>
 
-      {/* ---------- Top-Center Match Clock & Field Badges ---------- */}
+      {/* ---------- Top-Center Live Dynamic Speed-Order Strip ---------- */}
+      {speedOrderEntries.length > 0 && (
+        <div className="bv-speed-strip-anchor" aria-label="Live Turn Speed Order">
+          <div className={`bv-speed-strip ${isTrickRoomActive ? 'trick-room' : ''}`}>
+            <span
+              className={`bv-speed-strip-label ${isTrickRoomActive ? 'trick-room' : ''}`}
+              title={isTrickRoomActive ? 'Trick Room Active: Slowest moves first' : 'Effective Speed Order (Fastest to Slowest)'}
+            >
+              {isTrickRoomActive ? <Sparkles size={12} /> : <Gauge size={12} />}
+              <span>{isTrickRoomActive ? 'TRICK ROOM' : 'SPEED'}</span>
+            </span>
+            <div className="bv-speed-strip-items">
+              {speedOrderEntries.map((entry, rankIdx) => (
+                <motion.div
+                  key={entry.mon.instanceId}
+                  layout={!reducedMotion}
+                  transition={reducedMotion ? INSTANT_TRANSITION : TACTICAL_SPRING}
+                  className={`bv-speed-pill ${entry.side === 'my' ? 'my' : 'opp'} ${entry.hasTailwind ? 'tailwind' : ''}`}
+                  title={`${entry.mon.nickname} · Effective Speed ${entry.speed}${entry.hasTailwind ? ' (Tailwind ×2)' : ''}`}
+                >
+                  <span className="bv-speed-rank">{rankIdx + 1}</span>
+                  <img
+                    className="bv-speed-icon"
+                    src={getSpriteUrls(entry.mon.species.id, entry.mon.isMegaEvolved ? entry.mon.nickname : undefined).icon}
+                    alt={entry.mon.nickname}
+                    draggable={false}
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      const fb = entry.mon.activeSpriteUrl || entry.mon.species.spriteUrl;
+                      if (fb && img.src !== fb) img.src = fb;
+                    }}
+                  />
+                  <span className="bv-speed-val">{entry.speed}</span>
+                </motion.div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- Top-Left Sub-Row Match Clock & Field Badges ---------- */}
       <div className="bv-top-center">
         <div className={`bv-timer ${urgent ? 'urgent-pulse' : ''}`}>
           <span className="bv-turn-tag">TURN {turn + 1}</span>
@@ -1238,6 +1595,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                         <span className="bv-mega-icon">🧬</span>
                       </span>
                       <span>{isMegaChecked ? `Mega Ready (${actorMegaForm.megaName})` : 'Mega Evolve'}</span>
+                      <kbd className="bv-kbd-hint">M</kbd>
                     </button>
                   )}
                   {selectedActorIndex > 0 && (
@@ -1255,6 +1613,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                       <span className="bv-act-title">FIGHT</span>
                       <span className="bv-act-sub">4 Moves</span>
                     </div>
+                    <kbd className="bv-kbd-hint bv-kbd-action">F</kbd>
                   </button>
                   <button type="button" className="bv-action-btn bv-act-poke" onClick={() => { playSfx('select'); setPanel('POKEMON'); }}>
                     <div className="bv-act-icon-wrap">
@@ -1264,12 +1623,31 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                       <span className="bv-act-title">POKÉMON</span>
                       <span className="bv-act-sub">Switch</span>
                     </div>
+                    <kbd className="bv-kbd-hint bv-kbd-action">S</kbd>
                   </button>
                 </div>
               </motion.div>
             )}
 
-            {panel === 'FIGHT' && (
+            {panel === 'FIGHT' && (() => {
+              const uniqueMoves = currentActorPkmn.moves
+                .filter((item, idx, arr) => arr.findIndex((x) => x.move.id === item.move.id) === idx)
+                .slice(0, 4);
+              const hoveredSlot = hoveredMoveId
+                ? uniqueMoves.find((item) => item.move.id === hoveredMoveId) ?? null
+                : null;
+              const tooltipMove = hoveredSlot?.move ?? null;
+              const tooltipFlags = tooltipMove ? getMoveFlagBadges(tooltipMove) : [];
+              const tooltipRestriction = tooltipMove ? getMoveRestriction(currentActorPkmn, tooltipMove.id) : null;
+              const tooltipProtectChain =
+                tooltipMove &&
+                !tooltipRestriction?.blocked &&
+                PROTECT_MOVE_IDS.has(tooltipMove.id) &&
+                (currentActorPkmn.consecutiveProtectCount ?? 0) > 0
+                  ? Math.max(1, Math.round(getProtectSuccessRate(currentActorPkmn.consecutiveProtectCount) * 100))
+                  : null;
+
+              return (
               <motion.div
                 key="panel-fight"
                 className="bv-moves-panel"
@@ -1278,6 +1656,60 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                 exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.985 }}
                 transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
               >
+                {/* Hover / Focus Tactical Move Tooltip */}
+                <div className="bv-move-tooltip-anchor" aria-live="polite">
+                  <AnimatePresence>
+                    {tooltipMove && (
+                      <motion.div
+                        key={tooltipMove.id}
+                        className="bv-move-tooltip"
+                        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                        transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.14, ease: GLIDE_EASE }}
+                        style={{ ['--tc' as string]: TYPE_COLORS[tooltipMove.type] || '#818cf8' }}
+                      >
+                        <div className="bv-tooltip-top">
+                          <div className="bv-tooltip-title-row">
+                            <TypeBadge type={tooltipMove.type} size={18} />
+                            <span className="bv-tooltip-name">{tooltipMove.name}</span>
+                            <span className={`bv-cat-pill ${tooltipMove.category.toLowerCase()}`}>
+                              {tooltipMove.category.toUpperCase()}
+                            </span>
+                          </div>
+                          <div className="bv-tooltip-metrics">
+                            <span>PWR <b>{tooltipMove.power > 0 ? tooltipMove.power : '—'}</b></span>
+                            <span>ACC <b>{tooltipMove.accuracy > 0 && tooltipMove.accuracy <= 100 ? `${tooltipMove.accuracy}%` : '∞'}</b></span>
+                            {tooltipMove.priority && tooltipMove.priority !== 0 ? (
+                              <span className={`bv-tooltip-prio ${tooltipMove.priority > 0 ? 'pos' : 'neg'}`}>
+                                PRIO {tooltipMove.priority > 0 ? `+${tooltipMove.priority}` : tooltipMove.priority}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        {tooltipFlags.length > 0 && (
+                          <div className="bv-tooltip-flags">
+                            {tooltipFlags.map((flag) => (
+                              <span key={flag} className="bv-tooltip-flag">{flag}</span>
+                            ))}
+                          </div>
+                        )}
+                        <p className="bv-tooltip-desc">{tooltipMove.description}</p>
+                        {tooltipRestriction?.blocked && (
+                          <div className="bv-tooltip-note locked">
+                            Blocked: {tooltipRestriction.label}
+                          </div>
+                        )}
+                        {tooltipProtectChain !== null && (
+                          <div className="bv-tooltip-note warn">
+                            Consecutive Protect chain: {tooltipProtectChain}% success rate this turn
+                          </div>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
                 <div className="bv-moves-header">
                   <span className="bv-moves-title">Choose Attack</span>
                   <div className="bv-cmd-top-row">
@@ -1293,28 +1725,46 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                           <span className="bv-mega-icon">🧬</span>
                         </span>
                         <span>{isMegaChecked ? 'Mega ON' : 'Mega'}</span>
+                        <kbd className="bv-kbd-hint">M</kbd>
                       </button>
                     )}
                     <button type="button" className="bv-moves-close" onClick={() => setPanel('MAIN')}>
                       <ArrowLeft size={14} /> Back
+                      <kbd className="bv-kbd-hint">Esc</kbd>
                     </button>
                   </div>
                 </div>
                 <div className="bv-moves-grid">
-                  {currentActorPkmn.moves
-                    .filter((item, idx, arr) => arr.findIndex((x) => x.move.id === item.move.id) === idx)
-                    .slice(0, 4)
-                    .map(({ move, currentPp }, mIdx) => {
-                      const ppPct = Math.round((currentPp / move.maxPp) * 100);
-                      const catIcon = move.category === 'Physical' ? 'PHYS' : move.category === 'Special' ? 'SPEC' : 'STAT';
-                      const effTag = getMoveCardEffectivenessTag(move);
-                      return (
+                  {uniqueMoves.map(({ move, currentPp }, mIdx) => {
+                    const ppPct = Math.round((currentPp / move.maxPp) * 100);
+                    const catIcon = move.category === 'Physical' ? 'PHYS' : move.category === 'Special' ? 'SPEC' : 'STAT';
+                    const effTag = getMoveCardEffectivenessTag(move);
+                    const restriction = getMoveRestriction(currentActorPkmn, move.id);
+                    const isProtectChain =
+                      !restriction.blocked &&
+                      PROTECT_MOVE_IDS.has(move.id) &&
+                      (currentActorPkmn.consecutiveProtectCount ?? 0) > 0;
+                    const protectPct = isProtectChain
+                      ? Math.max(1, Math.round(getProtectSuccessRate(currentActorPkmn.consecutiveProtectCount) * 100))
+                      : null;
+
+                    return (
+                      <div
+                        key={move.id}
+                        className="bv-move-card-wrap"
+                        onMouseEnter={() => setHoveredMoveId(move.id)}
+                        onMouseLeave={() => setHoveredMoveId((prev) => (prev === move.id ? null : prev))}
+                      >
                         <button
-                          key={move.id}
                           type="button"
-                          className={`bv-move-card ${currentPp <= 0 ? 'no-pp' : ''}`}
-                          disabled={currentPp <= 0}
-                          onClick={() => onSelectMove(move)}
+                          className={`bv-move-card ${currentPp <= 0 ? 'no-pp' : ''} ${restriction.blocked ? 'is-locked' : ''}`}
+                          disabled={restriction.blocked}
+                          onFocus={() => setHoveredMoveId(move.id)}
+                          onBlur={() => setHoveredMoveId((prev) => (prev === move.id ? null : prev))}
+                          onClick={() => {
+                            if (restriction.blocked) return;
+                            onSelectMove(move);
+                          }}
                           style={{ ['--tc' as string]: TYPE_COLORS[move.type] || '#888' }}
                         >
                           <div className="bv-move-card-top">
@@ -1323,7 +1773,17 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                               <TypeBadge type={move.type} size={20} />
                             </div>
                             <div className="bv-move-pills-right">
-                              {effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>}
+                              {restriction.blocked && restriction.label ? (
+                                <span className={`bv-lock-badge reason-${restriction.reason || 'locked'}`}>
+                                  {restriction.label}
+                                </span>
+                              ) : protectPct !== null ? (
+                                <span className="bv-protect-chain-badge">
+                                  {protectPct}% CHAIN
+                                </span>
+                              ) : (
+                                effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>
+                              )}
                               <span className={`bv-cat-pill ${move.category.toLowerCase()}`}>{catIcon}</span>
                             </div>
                           </div>
@@ -1341,11 +1801,13 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                             <div className="bv-move-pp-fill" style={{ width: `${ppPct}%` }} />
                           </div>
                         </button>
-                      );
-                    })}
+                      </div>
+                    );
+                  })}
                 </div>
               </motion.div>
-            )}
+              );
+            })()}
           </AnimatePresence>
         </div>
       )}
@@ -1367,50 +1829,99 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
         )}
       </AnimatePresence>
 
-      {/* ---------- Custom Target Selection Element (Clean 2D Mini-Sprites, Matching BG, No White Boxes) ---------- */}
+      {/* ---------- Custom Target Selection Element (Clean 2D Mini-Sprites + Doubles Ally Targeting) ---------- */}
       <AnimatePresence>
-        {targetModalMove && (
-          <motion.div
-            key="bv-targets-panel"
-            className="bv-targets"
-            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.985 }}
-            transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
-          >
-            <div className="bv-targets-header">
-              <span className="bv-targets-title">Target: {targetModalMove.name}</span>
-              <button type="button" className="bv-moves-close" onClick={onCancelTarget}><ArrowLeft size={14} /> Back</button>
-            </div>
-            {oppActiveIndices.map((idx, slot) => {
-              const m = opponentTeamState[idx];
-              if (!m || m.currentHp <= 0) return null;
-              const pct = pctOf(m);
-              const band = hpBand(pct);
-              const effTag = targetModalMove ? getMoveEffectivenessTag(targetModalMove, m) : null;
-              return (
-                <button key={`t-${idx}`} type="button" className="bv-target" onClick={() => onTargetConfirm(slot)}>
-                  <div className="bv-target-sprite-wrap">
-                    <img src={getSpriteUrls(m.species.id, m.isMegaEvolved ? m.nickname : undefined).icon} alt={m.nickname} />
-                  </div>
-                  <div className="bv-target-info">
-                    <div className="bv-target-top-row">
-                      <div className="bv-target-name">{m.nickname}</div>
-                      {effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>}
-                    </div>
-                    <div className="bv-target-hp-row">
-                      <div className="bv-target-hp-bar">
-                        <div className="bv-hp-trail" style={{ width: `${pct}%` }} />
-                        <div className={`bv-hp-fill ${band}`} style={{ width: `${pct}%` }} />
-                      </div>
-                      <span className="bv-target-hp-pct">{pct}%</span>
-                    </div>
-                  </div>
+        {targetModalMove && (() => {
+          const allowAlly = isDoubles && canTargetDoublesAlly(targetModalMove.id);
+          const allowEnemies = targetModalMove.target === 'SingleEnemy' || !allowAlly;
+          const allyBadgeText = ALLY_HEAL_MOVE_IDS.has(targetModalMove.id) ? 'ALLY · HEAL' : 'ALLY · SUPPORT';
+          const allyTargets = allowAlly
+            ? myActiveIndices
+                .map((idx, slot) => ({ idx, slot, mon: myTeamState[idx] }))
+                .filter(
+                  (entry) =>
+                    entry.mon &&
+                    entry.mon.currentHp > 0 &&
+                    !entry.mon.isFainted &&
+                    entry.mon.instanceId !== currentActorPkmn?.instanceId
+                )
+            : [];
+
+          return (
+            <motion.div
+              key="bv-targets-panel"
+              className="bv-targets"
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.985 }}
+              transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+            >
+              <div className="bv-targets-header">
+                <span className="bv-targets-title">Target: {targetModalMove.name}</span>
+                <button type="button" className="bv-moves-close" onClick={onCancelTarget}>
+                  <ArrowLeft size={14} /> Back
+                  <kbd className="bv-kbd-hint">Esc</kbd>
                 </button>
-              );
-            })}
-          </motion.div>
-        )}
+              </div>
+              {allowEnemies && oppActiveIndices.map((idx, slot) => {
+                const m = opponentTeamState[idx];
+                if (!m || m.currentHp <= 0) return null;
+                const pct = pctOf(m);
+                const band = hpBand(pct);
+                const effTag = targetModalMove ? getMoveEffectivenessTag(targetModalMove, m) : null;
+                return (
+                  <button key={`t-${idx}`} type="button" className="bv-target" onClick={() => onTargetConfirm(slot, false)}>
+                    <div className="bv-target-sprite-wrap">
+                      <img src={getSpriteUrls(m.species.id, m.isMegaEvolved ? m.nickname : undefined).icon} alt={m.nickname} />
+                    </div>
+                    <div className="bv-target-info">
+                      <div className="bv-target-top-row">
+                        <div className="bv-target-name">{m.nickname}</div>
+                        {effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>}
+                      </div>
+                      <div className="bv-target-hp-row">
+                        <div className="bv-target-hp-bar">
+                          <div className="bv-hp-trail" style={{ width: `${pct}%` }} />
+                          <div className={`bv-hp-fill ${band}`} style={{ width: `${pct}%` }} />
+                        </div>
+                        <span className="bv-target-hp-pct">{pct}%</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+              {allyTargets.map(({ idx, slot, mon: ally }) => {
+                const pct = pctOf(ally);
+                const band = hpBand(pct);
+                return (
+                  <button
+                    key={`ally-t-${idx}`}
+                    type="button"
+                    className="bv-target ally-target"
+                    onClick={() => onTargetConfirm(slot, true)}
+                  >
+                    <div className="bv-target-sprite-wrap ally">
+                      <img src={getSpriteUrls(ally.species.id, ally.isMegaEvolved ? ally.nickname : undefined).icon} alt={ally.nickname} />
+                    </div>
+                    <div className="bv-target-info">
+                      <div className="bv-target-top-row">
+                        <div className="bv-target-name">{ally.nickname}</div>
+                        <span className="bv-ally-pill">{allyBadgeText}</span>
+                      </div>
+                      <div className="bv-target-hp-row">
+                        <div className="bv-target-hp-bar">
+                          <div className="bv-hp-trail" style={{ width: `${pct}%` }} />
+                          <div className={`bv-hp-fill ${band}`} style={{ width: `${pct}%` }} />
+                        </div>
+                        <span className="bv-target-hp-pct">{pct}%</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
     </div>
   );

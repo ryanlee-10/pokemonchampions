@@ -119,6 +119,11 @@ export function validateRegMCTeam(
     if (mon.item && mon.item !== 'none') {
       itemCounts.set(mon.item, (itemCounts.get(mon.item) || 0) + 1);
       const itemObj = HELD_ITEMS.find((i) => i.id === mon.item);
+      if (itemObj?.lockedInRegMC) {
+        errors.push(
+          `Locked Item: ${monLabel} cannot hold ${itemObj.name} (locked out in Regulation Set M-C).`
+        );
+      }
       const matchesSpeciesMega = spec?.megaForm
         ? (Array.isArray(spec.megaForm) ? spec.megaForm : [spec.megaForm]).some(
             (f) => f.megaStoneId === mon.item
@@ -229,11 +234,8 @@ HELD_ITEMS.forEach((it) => {
   itemMap.set(toKey(it.name), it);
 });
 
-// Explicitly banned/unsupported items in Regulation M-C
+// Explicitly banned/unsupported items in Regulation M-C (not listed in HELD_ITEMS)
 const DISALLOWED_ITEMS = new Set([
-  'assaultvest',
-  'choicespecs',
-  'choiceband',
   'boosterenergy',
   'covertcloak',
 ]);
@@ -325,15 +327,19 @@ export function parseShowdownText(text: string): ParseShowdownResult {
     let resolvedItem = 'none';
     if (rawItemName) {
       const itemLookupKey = toKey(rawItemName);
-      if (DISALLOWED_ITEMS.has(itemLookupKey)) {
+      const foundItem = itemMap.get(itemLookupKey);
+      if (foundItem) {
+        if (foundItem.lockedInRegMC) {
+          warnings.push(
+            `${matchedSpecies.name}: ${foundItem.name} is locked out and not allowed in Regulation Set M-C; item reset to None.`
+          );
+        } else {
+          resolvedItem = foundItem.id;
+        }
+      } else if (DISALLOWED_ITEMS.has(itemLookupKey)) {
         warnings.push(`${matchedSpecies.name}: Item '${rawItemName}' is not allowed in Regulation M-C ruleset (set to None).`);
       } else {
-        const foundItem = itemMap.get(itemLookupKey);
-        if (foundItem) {
-          resolvedItem = foundItem.id;
-        } else {
-          warnings.push(`${matchedSpecies.name}: Held item '${rawItemName}' not recognized (set to None).`);
-        }
+        warnings.push(`${matchedSpecies.name}: Held item '${rawItemName}' not recognized (set to None).`);
       }
     }
 

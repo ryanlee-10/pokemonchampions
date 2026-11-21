@@ -3,7 +3,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import type { BattleFormat, CustomPokemon, Move, PokemonSpecies, ActivePokemonState, StatBlock } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { MOVES_DATABASE } from '../data/moves';
-import { HELD_ITEMS } from '../data/items';
+import { HELD_ITEMS, isItemLockedInRegMC } from '../data/items';
 import { NATURES } from '../data/natures';
 import { calculateAllStats } from '../engine/statCalc';
 import { calculateDamageSpread, type CalcFieldConditions, type DamageSpreadResult } from '../engine/damageCalc';
@@ -61,7 +61,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
     playerTeam[0]?.speciesId || 'garchomp'
   );
   const [attackerItem, setAttackerItem] = useState<string>(
-    playerTeam[0]?.item || 'none'
+    playerTeam[0]?.item && !isItemLockedInRegMC(playerTeam[0].item) ? playerTeam[0].item : 'none'
   );
   const [attackerNature, setAttackerNature] = useState<string>(
     playerTeam[0]?.nature || 'Adamant'
@@ -832,7 +832,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                     const picked = playerTeam.find((p) => p.id === e.target.value);
                     if (picked) {
                       setAttackerSpeciesId(picked.speciesId);
-                      setAttackerItem(picked.item);
+                      setAttackerItem(isItemLockedInRegMC(picked.item) ? 'none' : picked.item);
                       setAttackerNature(picked.nature);
                       setAttackerAbility(picked.ability);
                       setAttackerEvs({
@@ -895,11 +895,20 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                 <select
                   className="input-base w-full text-[11px] py-1"
                   value={attackerItem}
-                  onChange={(e) => setAttackerItem(e.target.value)}
+                  onChange={(e) => {
+                    if (!isItemLockedInRegMC(e.target.value)) {
+                      setAttackerItem(e.target.value);
+                    }
+                  }}
                 >
-                  <option value="none">None</option>
                   {HELD_ITEMS.map((item) => (
-                    <option key={item.id} value={item.id}>{item.name}</option>
+                    <option
+                      key={item.id}
+                      value={item.id}
+                      disabled={Boolean(item.lockedInRegMC)}
+                    >
+                      {item.lockedInRegMC ? `${item.name} (Locked · Reg M-C)` : item.name}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -1245,11 +1254,20 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                 <select
                   className="input-base w-full text-[11px] py-1"
                   value={defenderItem}
-                  onChange={(e) => setDefenderItem(e.target.value)}
+                  onChange={(e) => {
+                    if (!isItemLockedInRegMC(e.target.value)) {
+                      setDefenderItem(e.target.value);
+                    }
+                  }}
                 >
-                  <option value="none">None</option>
                   {HELD_ITEMS.map((item) => (
-                    <option key={item.id} value={item.id}>{item.name}</option>
+                    <option
+                      key={item.id}
+                      value={item.id}
+                      disabled={Boolean(item.lockedInRegMC)}
+                    >
+                      {item.lockedInRegMC ? `${item.name} (Locked · Reg M-C)` : item.name}
+                    </option>
                   ))}
                 </select>
               </div>

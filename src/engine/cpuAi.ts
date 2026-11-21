@@ -15,6 +15,11 @@ import { MOVES_DATABASE } from '../data/moves';
 import { HELD_ITEMS } from '../data/items';
 import { getTypeEffectiveness } from '../data/typeChart';
 import { sanitizePokemonMoves } from '../utils/sanitizePokemon';
+import {
+  ALL_ADJACENT_MOVE_IDS,
+  getMoveRestriction,
+  getProtectSuccessRate,
+} from './battleEngine';
 
 interface CpuMonBlueprint {
   speciesId: string;
@@ -274,7 +279,7 @@ export const CPU_ARCHETYPES: {
   speciesIds: cfg.roster.map((m) => m.speciesId),
 }));
 
-const VALID_ITEM_IDS = new Set(HELD_ITEMS.map((i) => i.id));
+const VALID_ITEM_IDS = new Set(HELD_ITEMS.filter((i) => !i.lockedInRegMC).map((i) => i.id));
 
 /**
  * Builds a legal 6-Pokémon Regulation Set M-C CPU squad for the chosen archetype.
@@ -320,7 +325,7 @@ export function buildCpuTeam(archetype: CpuArchetype): CustomPokemon[] {
 // SMART META AI HELPERS
 // ============================================================
 
-const PROTECT_MOVES = new Set(['protect', 'spiky_shield', 'kings_shield']);
+const PROTECT_MOVES = new Set(['protect', 'detect', 'spiky_shield', 'kings_shield']);
 const SETUP_MOVES = new Set([
   'swords_dance',
   'nasty_plot',
@@ -421,14 +426,29 @@ function getEffectiveTypeMultiplier(
 
   // Ability & item immunities (unless Mold Breaker)
   if (attacker.ability !== 'Mold Breaker') {
-    if (moveType === 'Ground' && !isMonGrounded(defender)) return 0;
-    if (moveType === 'Water' && (defender.ability === 'Water Absorb' || defender.ability === 'Storm Drain')) {
+    if (moveType === 'Ground' && (!isMonGrounded(defender) || defender.ability === 'Earth Eater')) return 0;
+    if (
+      moveType === 'Water' &&
+      (defender.ability === 'Water Absorb' ||
+        defender.ability === 'Storm Drain' ||
+        defender.ability === 'Dry Skin')
+    ) {
       return 0;
     }
-    if (moveType === 'Electric' && (defender.ability === 'Volt Absorb' || defender.ability === 'Lightning Rod')) {
+    if (
+      moveType === 'Electric' &&
+      (defender.ability === 'Volt Absorb' ||
+        defender.ability === 'Lightning Rod' ||
+        defender.ability === 'Motor Drive')
+    ) {
       return 0;
     }
-    if (moveType === 'Fire' && defender.ability === 'Flash Fire') return 0;
+    if (
+      moveType === 'Fire' &&
+      (defender.ability === 'Flash Fire' || defender.ability === 'Well-Baked Body')
+    ) {
+      return 0;
+    }
     if (moveType === 'Grass' && defender.ability === 'Sap Sipper') return 0;
     if (moveType === 'Fire' && (defender.ability === 'Thick Fat' || defender.ability === 'Heatproof')) {
       eff *= 0.5;
@@ -502,27 +522,33 @@ function getEffectiveSpeedEstimate(
   return speed;
 }
 
+function isAllyBeneficialAbsorb(moveType: PokemonType, ally: ActivePokemonState): boolean {
+  if (
+    moveType === 'Water' &&
+    (ally.ability === 'Water Absorb' || ally.ability === 'Storm Drain' || ally.ability === 'Dry Skin')
+  ) {
+    return true;
+  }
+  if (
+    moveType === 'Electric' &&
+    (ally.ability === 'Volt Absorb' || ally.ability === 'Lightning Rod' || ally.ability === 'Motor Drive')
+  ) {
+    return true;
+  }
+  if (moveType === 'Fire' && (ally.ability === 'Flash Fire' || ally.ability === 'Well-Baked Body')) {
+    return true;
+  }
+  if (moveType === 'Ground' && ally.ability === 'Earth Eater') {
+    return true;
+  }
+  if (moveType === 'Grass' && ally.ability === 'Sap Sipper') {
+    return true;
+  }
+  return false;
+}
+
 function getUsableMoves(mon: ActivePokemonState): { move: Move; currentPp: number }[] {
-  const withPp = mon.moves.filter((m) => m.currentPp > 0);
-  let pool = withPp.length > 0 ? withPp : mon.moves;
-
-  // Encore lock
-  if (mon.encoreMoveId && mon.encoreTurns && mon.encoreTurns > 0) {
-    const encored = pool.find((m) => m.move.id === mon.encoreMoveId);
-    if (encored) return [encored];
-  }
-
-  // Disabled move
-  if (mon.disabledMoveId && mon.disabledMoveTurns && mon.disabledMoveTurns > 0) {
-    const nonDisabled = pool.filter((m) => m.move.id !== mon.disabledMoveId);
-    if (nonDisabled.length > 0) pool = nonDisabled;
-  }
-
-  // Taunt blocks Status moves
-  if (mon.tauntTurns && mon.tauntTurns > 0) {
-    const attacks = pool.filter((m) => m.move.category !== 'Status');
-    if (attacks.length > 0) pool = attacks;
-  }
+  let pool = mon.moves.filter((m) => !getMoveRestriction(mon, m.move.id).blocked);
 
   // Throat Chop blocks Sound moves
   if (mon.throatChopTurns && mon.throatChopTurns > 0) {
@@ -666,9 +692,16 @@ function estimateSingleTargetDamageFraction(
   if (isPhysical && hasReflect && effectiveAttacker.ability !== 'Infiltrator') dmg *= 0.67;
   if (!isPhysical && hasLightScreen && effectiveAttacker.ability !== 'Infiltrator') dmg *= 0.67;
 
-  // Item damage boosts
-  if (attacker.item === 'life_orb') dmg *= 1.3;
-  if (attacker.item === 'expert_belt' && eff > 1) dmg *= 1.2;
+  // Item damage & defensive stat boosts
+  if (!attacker.itemConsumed) {
+    if (attacker.item === 'life_orb') dmg *= 1.3;
+    if (attacker.item === 'expert_belt' && eff > 1) dmg *= 1.2;
+    if (attacker.item === 'choice_band' && isPhysical) dmg *= 1.5;
+    if (attacker.item === 'choice_specs' && !isPhysical) dmg *= 1.5;
+  }
+  if (!defender.itemConsumed && defender.item === 'assault_vest' && !isPhysical && move.id !== 'psyshock') {
+    dmg /= 1.5;
+  }
 
   // Doubles spread penalty
   if (isSpreadWithMultiFoes) dmg *= 0.75;
@@ -776,11 +809,16 @@ export function chooseCpuTurnActions(params: {
       const usable = getUsableMoves(mon);
 
       // Light filtering so Casual AI doesn't repeatedly fail Fake Out or double-Protect
+      const protectRate = getProtectSuccessRate(mon.consecutiveProtectCount);
       const sensible = usable.filter((m) => {
+        if (getMoveRestriction(mon, m.move.id).blocked) return false;
         if ((m.move.id === 'fake_out' || m.move.id === 'first_impression') && (mon.turnsOnField || 1) > 1) {
           return false;
         }
-        if (PROTECT_MOVES.has(m.move.id) && mon.lastUsedMoveId === m.move.id) {
+        if (
+          (PROTECT_MOVES.has(m.move.id) || m.move.id === 'wide_guard' || m.move.id === 'quick_guard') &&
+          (protectRate < 1 || mon.lastUsedMoveId === m.move.id)
+        ) {
           return false;
         }
         return true;
@@ -822,6 +860,7 @@ export function chooseCpuTurnActions(params: {
   );
 
   let protectUsedThisTurn = false;
+  const protectingCpuTeamIndices = new Set<number>();
   const fieldControlQueued = new Set<string>();
   const redirectQueued = { active: false };
   const predictedKoPlayerTeamIndices = new Set<number>();
@@ -854,8 +893,13 @@ export function chooseCpuTurnActions(params: {
       alivePlayerActive.length > 0 ? Math.max(0, playerActiveIndices.indexOf(alivePlayerActive[0])) : 0;
     let bestPredictedKoTarget: number | null = null;
 
+    const protectSuccessRate = getProtectSuccessRate(mon.consecutiveProtectCount);
+
     for (const entry of usable) {
       const move = entry.move;
+      if (getMoveRestriction(mon, move.id).blocked) {
+        continue;
+      }
       const priority = getMovePriority(move, mon, fieldConditions);
 
       // --- 1. STATUS / UTILITY MOVES ---
@@ -865,8 +909,9 @@ export function chooseCpuTurnActions(params: {
           alivePlayerActive.length > 0 ? Math.max(0, playerActiveIndices.indexOf(alivePlayerActive[0])) : 0;
 
         if (PROTECT_MOVES.has(move.id)) {
-          if (mon.lastUsedMoveId === move.id) {
-            score = -220;
+          if (protectSuccessRate < 1 || (mon.lastUsedMoveId && PROTECT_MOVES.has(mon.lastUsedMoveId))) {
+            const effectiveRate = protectSuccessRate < 1 ? protectSuccessRate : 1 / 3;
+            score = Math.round(30 * effectiveRate - 220 * (1 - effectiveRate));
           } else {
             score = 12;
             if (myHpRatio < 0.4 && threatLevel >= 1.2) score += 78;
@@ -884,9 +929,25 @@ export function chooseCpuTurnActions(params: {
             score = -200;
           } else {
             const foeHasSpread = livingFoes.some((f) =>
-              f.moves.some((m) => m.move.target === 'SpreadEnemies' || m.move.target === 'AllAdjacent')
+              f.moves.some(
+                (m) =>
+                  m.move.target === 'SpreadEnemies' ||
+                  m.move.target === 'AllAdjacent' ||
+                  ALL_ADJACENT_MOVE_IDS.has(m.move.id)
+              )
             );
             score = foeHasSpread ? 78 : 5;
+            if (protectSuccessRate < 1) {
+              score = Math.round(score * protectSuccessRate - 180 * (1 - protectSuccessRate));
+            }
+          }
+        } else if (move.id === 'quick_guard') {
+          const foeHasPriority = livingFoes.some((f) =>
+            f.moves.some((m) => m.currentPp > 0 && getMovePriority(m.move, f, fieldConditions) > 0)
+          );
+          score = foeHasPriority ? 72 : -20;
+          if (protectSuccessRate < 1) {
+            score = Math.round(score * protectSuccessRate - 180 * (1 - protectSuccessRate));
           }
         } else if (move.id === 'tailwind') {
           const alreadyUp = Boolean(fieldConditions.tailwindTeam2 && fieldConditions.tailwindTeam2 > 0);
@@ -1040,9 +1101,10 @@ export function chooseCpuTurnActions(params: {
         continue;
       }
 
+      const isAllAdjacent = move.target === 'AllAdjacent' || ALL_ADJACENT_MOVE_IDS.has(move.id);
       const isSpread =
         move.target === 'SpreadEnemies' ||
-        move.target === 'AllAdjacent' ||
+        isAllAdjacent ||
         (move.id === 'expanding_force' && fieldConditions.terrain === 'Psychic' && isMonGrounded(mon));
 
       if (isSpread && format === 'Doubles' && livingFoes.length > 0) {
@@ -1078,16 +1140,38 @@ export function chooseCpuTurnActions(params: {
         if (!hitAny) {
           totalScore = -450;
         } else {
-          // Friendly-fire penalty for AllAdjacent (e.g. Earthquake) when partner is grounded & alive
-          if (move.target === 'AllAdjacent' && allyMon) {
-            const allyEff = getEffectiveTypeMultiplier(
-              move,
-              getEffectiveMoveType(move, mon, fieldConditions),
-              mon,
-              allyMon
+          // Friendly-fire penalty for AllAdjacent moves (Earthquake, Surf, Discharge, etc.) vs active ally
+          if (isAllAdjacent && allyMon) {
+            const moveType = getEffectiveMoveType(move, mon, fieldConditions);
+            const allyIsProtecting = Boolean(
+              allyMon.isProtecting || (allyTeamIdx !== undefined && protectingCpuTeamIndices.has(allyTeamIdx))
             );
-            if (allyEff > 0 && !allyMon.isProtecting) {
-              totalScore -= 95 * allyEff;
+            const allyImmuneByTelepathy = allyMon.ability === 'Telepathy' && mon.ability !== 'Mold Breaker';
+            const allyEff = allyImmuneByTelepathy
+              ? 0
+              : getEffectiveTypeMultiplier(move, moveType, mon, allyMon);
+
+            if (allyEff === 0) {
+              if (!allyIsProtecting && mon.ability !== 'Mold Breaker' && isAllyBeneficialAbsorb(moveType, allyMon)) {
+                totalScore += 15;
+              }
+            } else if (!allyIsProtecting) {
+              const allyEst = estimateSingleTargetDamageFraction(
+                move,
+                mon,
+                allyMon,
+                fieldConditions,
+                true,
+                cpuFaintedCount,
+                matchingMega
+              );
+              let friendlyFirePenalty = Math.min(180, allyEst.maxHpFraction * 135) + 25 * allyEff;
+              if (allyEst.currentHpFraction >= 1.0) {
+                friendlyFirePenalty += 120;
+              } else if (allyEst.maxHpFraction >= 0.4) {
+                friendlyFirePenalty += 45;
+              }
+              totalScore -= friendlyFirePenalty;
             }
           }
           if (anyKo && priority > 0) totalScore += 24;
@@ -1195,7 +1279,10 @@ export function chooseCpuTurnActions(params: {
     }
 
     // Record Doubles coordination flags for the second active slot
-    if (PROTECT_MOVES.has(bestMoveId)) protectUsedThisTurn = true;
+    if (PROTECT_MOVES.has(bestMoveId)) {
+      protectUsedThisTurn = true;
+      protectingCpuTeamIndices.add(cpuTeamIdx);
+    }
     if (bestMoveId === 'tailwind' || bestMoveId === 'trick_room') fieldControlQueued.add(bestMoveId);
     if (bestMoveId === 'follow_me' || bestMoveId === 'rage_powder') redirectQueued.active = true;
     if (bestPredictedKoTarget !== null) predictedKoPlayerTeamIndices.add(bestPredictedKoTarget);

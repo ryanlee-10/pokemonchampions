@@ -10,8 +10,15 @@ import type {
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { MOVES_DATABASE } from '../data/moves';
 import { calculateAllStats } from '../engine/statCalc';
-import { resolveTurnCore, checkEntranceAbilities, resolveLeadEntranceAbilities, applyEntranceHazards } from '../engine/battleEngine';
-import type { LogMeta, TurnSnapshot, MonSnapshot } from '../engine/battleEngine';
+import {
+  resolveTurnCore,
+  checkEntranceAbilities,
+  resolveLeadEntranceAbilities,
+  applyEntranceHazards,
+  canTargetDoublesAlly,
+  getMoveRestriction,
+} from '../engine/battleEngine';
+import type { LogMeta, TurnSnapshot, MonSnapshot, TurnLogEntry } from '../engine/battleEngine';
 import { peerManager } from '../network/peerManager';
 import type { NetworkMessage } from '../network/peerManager';
 import { generateRandomCpuTeam } from '../utils/showdownParser';
@@ -210,9 +217,13 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     setOppActiveIndices(oppActive);
     setIsWaitingForOpponentTeam(false);
 
-    // Reset battlefield conditions and hold logs during loading screen
+    // Reset battlefield conditions, match stats, and hold logs during loading screen
     setFieldConditions({});
     fieldConditionsRef.current = {};
+    setTotalDamageDealt(0);
+    setPlayerKOs({});
+    setOpponentKOs({});
+    setMegaEvolutionsUsed(0);
     logsHold.current = true;
     logQueue.current = [];
     setActiveLogMessage(null);
@@ -420,25 +431,28 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
 
   const handleSelectMove = (move: Move) => {
-    // If doubles and move targets single enemy, open target picker modal
-    if (format === 'Doubles' && move.target === 'SingleEnemy') {
+    const hasLivingAlly = alivePlayerActiveIndices.length > 1;
+    const allyTargetable = canTargetDoublesAlly(move.id);
+    // In Doubles, open target picker modal for SingleEnemy moves OR ally-targetable moves when an ally is alive
+    if (format === 'Doubles' && (move.target === 'SingleEnemy' || (allyTargetable && hasLivingAlly))) {
       setTargetModalMove(move);
       return;
     }
 
-    // Default target: first opponent active slot
+    // Default target: first opponent active slot (or ally if purely Ally-targeted)
     submitAction({
       playerId: isHost ? 'host' : 'guest',
       actorIndex: selectedActorIndex,
       type: 'MOVE',
       moveId: move.id,
       targetSlot: 0,
+      targetAlly: move.target === 'Ally' ? true : undefined,
       megaEvolve: isMegaChecked
     });
     setIsMegaChecked(false);
   };
 
-  const handleTargetConfirm = (targetSlot: number) => {
+  const handleTargetConfirm = (targetSlot: number, targetAlly?: boolean) => {
     if (!targetModalMove) return;
     submitAction({
       playerId: isHost ? 'host' : 'guest',
@@ -446,6 +460,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       type: 'MOVE',
       moveId: targetModalMove.id,
       targetSlot,
+      targetAlly: targetAlly ? true : undefined,
       megaEvolve: isMegaChecked
     });
     setTargetModalMove(null);
@@ -484,7 +499,7 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     for (let slot = filled.length; slot < alivePlayerActiveIndices.length; slot++) {
       const mon = myTeamState[myActiveIndices[slot]];
       if (!mon) continue;
-      const usable = mon.moves.filter((m) => m.currentPp > 0);
+      const usable = mon.moves.filter((m) => !getMoveRestriction(mon, m.move.id).blocked);
       const pool = usable.length > 0 ? usable : mon.moves;
       const pick = pool[pickRandomIndex(pool.length)];
       const targetSlot = aliveOppActiveIndices.length > 0
@@ -554,6 +569,76 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
 
   const [totalDamageDealt, setTotalDamageDealt] = useState<number>(0);
+  const [playerKOs, setPlayerKOs] = useState<Record<string, number>>({});
+  const [opponentKOs, setOpponentKOs] = useState<Record<string, number>>({});
+  const [megaEvolutionsUsed, setMegaEvolutionsUsed] = useState<number>(0);
+
+  const trackTurnLogStats = (
+    logs: (TurnLogEntry | { text: string; meta?: LogMeta } | string)[],
+    myTeam: ActivePokemonState[],
+    oppTeam: ActivePokemonState[]
+  ) => {
+    const myIds = new Set(myTeam.map((m) => m.instanceId));
+    const oppIds = new Set(oppTeam.map((m) => m.instanceId));
+    let lastMyActorId: string | null = null;
+    let lastOppActorId: string | null = null;
+    const myKoDelta: Record<string, number> = {};
+    const oppKoDelta: Record<string, number> = {};
+    let megaDelta = 0;
+
+    for (const raw of logs) {
+      const text = typeof raw === 'string' ? raw : raw.text;
+      const meta = typeof raw === 'string' ? undefined : raw.meta;
+      if (!text) continue;
+
+      if (meta?.kind === 'mega' || text.includes('Mega Evolved into')) {
+        megaDelta += 1;
+      }
+
+      if (meta?.kind === 'move' || text.includes(' used ')) {
+        const actorId =
+          meta?.id ||
+          myTeam.find((m) => text.startsWith(m.nickname))?.instanceId ||
+          oppTeam.find((m) => text.startsWith(m.nickname))?.instanceId;
+        if (actorId) {
+          if (myIds.has(actorId)) lastMyActorId = actorId;
+          else if (oppIds.has(actorId)) lastOppActorId = actorId;
+        }
+      }
+
+      if (meta?.kind === 'faint' || text.includes(' fainted')) {
+        const faintId =
+          meta?.id ||
+          myTeam.find((m) => text.includes(`${m.nickname} fainted`))?.instanceId ||
+          oppTeam.find((m) => text.includes(`${m.nickname} fainted`))?.instanceId;
+        if (faintId) {
+          if (oppIds.has(faintId) && lastMyActorId) {
+            myKoDelta[lastMyActorId] = (myKoDelta[lastMyActorId] || 0) + 1;
+          } else if (myIds.has(faintId) && lastOppActorId) {
+            oppKoDelta[lastOppActorId] = (oppKoDelta[lastOppActorId] || 0) + 1;
+          }
+        }
+      }
+    }
+
+    if (Object.keys(myKoDelta).length > 0) {
+      setPlayerKOs((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of Object.entries(myKoDelta)) next[k] = (next[k] || 0) + v;
+        return next;
+      });
+    }
+    if (Object.keys(oppKoDelta).length > 0) {
+      setOpponentKOs((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of Object.entries(oppKoDelta)) next[k] = (next[k] || 0) + v;
+        return next;
+      });
+    }
+    if (megaDelta > 0) {
+      setMegaEvolutionsUsed((prev) => prev + megaDelta);
+    }
+  };
 
   const executeAuthoritativeTurn = (hostActs: BattleAction[], guestActs: BattleAction[]) => {
     setTurn((t) => t + 1);
@@ -569,10 +654,11 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       format
     );
 
-    // Track damage dealt to opponent
+    // Track damage dealt & per-mon KOs / Mega Evolutions
     const prevOppHp = opponentTeamStateRef.current.reduce((sum, p) => sum + p.currentHp, 0);
     const nextOppHp = turnResult.nextGuestTeam.reduce((sum, p) => sum + p.currentHp, 0);
     setTotalDamageDealt((prev) => prev + Math.max(0, prevOppHp - nextOppHp));
+    trackTurnLogStats(turnResult.turnLogs, turnResult.nextHostTeam, turnResult.nextGuestTeam);
 
     // Send Authoritative GAME_STATE_UPDATE to Guest
     peerManager.sendMessage('GAME_STATE_UPDATE', {
@@ -615,6 +701,9 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     const prevOppHp = opponentTeamStateRef.current.reduce((sum, p) => sum + p.currentHp, 0);
     const nextOppHp = payload.hostTeam.reduce((sum: number, p: any) => sum + p.currentHp, 0);
     setTotalDamageDealt((prev) => prev + Math.max(0, prevOppHp - nextOppHp));
+    if (payload.logs && Array.isArray(payload.logs)) {
+      trackTurnLogStats(payload.logs, payload.guestTeam, payload.hostTeam);
+    }
 
     if (payload.logs && Array.isArray(payload.logs)) {
       payload.logs.forEach((l: any) => {
@@ -748,10 +837,11 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       }
     }
 
-    // Track damage dealt to opponent
+    // Track damage dealt & per-mon KOs / Mega Evolutions
     const prevOppHp = opponentTeamStateRef.current.reduce((sum, p) => sum + p.currentHp, 0);
     const nextOppHp = turnResult.nextGuestTeam.reduce((sum, p) => sum + p.currentHp, 0);
     setTotalDamageDealt((prev) => prev + Math.max(0, prevOppHp - nextOppHp));
+    trackTurnLogStats(turnResult.turnLogs, turnResult.nextHostTeam, turnResult.nextGuestTeam);
 
     // Replay the turn step-by-step, then commit the final state
     turnResult.turnLogs.forEach((l) => enqueue({ text: l.text, meta: l.meta, snap: l.snap, asHost: true }));
@@ -870,11 +960,18 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
       playerFainted: myTeamState.filter((p) => p.isFainted || p.currentHp <= 0).length,
       opponentFainted: opponentTeamState.filter((p) => p.isFainted || p.currentHp <= 0).length,
       totalDamageDealt,
+      playerKOs,
+      opponentKOs,
+      megaEvolutionsUsed,
+      battleLog: battleLog.map((entry) => entry.text),
     };
     return (
       <ResultScreen
         winner={winner}
         stats={stats}
+        playerTeam={myTeamState}
+        opponentTeam={opponentTeamState}
+        opponentName={resolvedOpponentName}
         isMultiplayer={roomId !== 'LOCAL_SOLO'}
         onRematch={onRematch}
         onExit={onExit}

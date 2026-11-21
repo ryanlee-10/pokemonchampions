@@ -1,4 +1,6 @@
 import React from 'react';
+import { useReducedMotion } from 'motion/react';
+import { useAppStore } from '../app/store';
 
 export interface TargetCoord {
   x: number;
@@ -6,7 +8,17 @@ export interface TargetCoord {
 }
 
 export interface ProjectileState {
-  phase: 'charge' | 'flight' | 'impact' | 'mega' | 'switch' | 'heal' | 'field';
+  phase:
+    | 'charge'
+    | 'flight'
+    | 'impact'
+    | 'mega'
+    | 'switch'
+    | 'heal'
+    | 'field'
+    | 'shield-block'
+    | 'sub-hit'
+    | 'sub-shatter';
   direction: 'to-opp' | 'to-my';
   moveId?: string;
   moveType: string;
@@ -46,7 +58,7 @@ const TYPE_VFX_COLORS: Record<string, { primary: string; glow: string; secondary
   Normal: { primary: '#c9c4b0', glow: '#ffffff', secondary: '#ffffff' },
 };
 
-const SHIELD_MOVES = new Set(['protect', 'spiky_shield', 'kings_shield', 'wide_guard']);
+const SHIELD_MOVES = new Set(['protect', 'detect', 'spiky_shield', 'kings_shield', 'wide_guard', 'quick_guard']);
 const WALL_MOVES = new Set(['reflect', 'light_screen', 'aurora_veil']);
 const METEOR_MOVES = new Set(['draco_meteor', 'rock_slide', 'head_smash', 'stone_edge', 'stone_axe']);
 const QUAKE_MOVES = new Set(['earthquake', 'high_horsepower', 'stomping_tantrum', 'fissure', 'earth_power']);
@@ -54,7 +66,9 @@ const SONIC_MOVES = new Set(['hyper_voice', 'boomburst', 'overdrive', 'snarl', '
 const MULTI_STRIKE_MOVES = new Set([
   'close_combat', 'sacred_sword', 'night_slash', 'kowtow_cleave', 'shadow_claw',
   'bitter_blade', 'glaive_rush', 'population_bomb', 'dual_wingbeat', 'triple_axel',
-  'dragon_darts', 'scale_shot', 'psycho_cut', 'leaf_blade', 'x_scissor'
+  'dragon_darts', 'scale_shot', 'psycho_cut', 'leaf_blade', 'x_scissor',
+  'bullet_seed', 'icicle_spear', 'water_shuriken', 'rock_blast', 'pin_missile',
+  'dual_chop', 'twin_beam'
 ]);
 const TARGETED_STATUS_MOVES = new Set([
   'will_o_wisp', 'thunder_wave', 'toxic', 'sleep_powder', 'spore',
@@ -97,6 +111,10 @@ function getVector(sx: number, sy: number, ex: number, ey: number) {
 }
 
 export const BattleProjectile: React.FC<{ state: ProjectileState }> = ({ state }) => {
+  const storeReducedMotion = useAppStore((s) => s.settings.reducedMotion);
+  const systemReducedMotion = useReducedMotion();
+  const reducedMotion = storeReducedMotion || Boolean(systemReducedMotion);
+
   const { phase, direction, moveId = '', moveType, moveName, category, isContact } = state;
   const theme = TYPE_VFX_COLORS[moveType] || TYPE_VFX_COLORS.Normal;
   const toOpp = direction === 'to-opp';
@@ -132,10 +150,79 @@ export const BattleProjectile: React.FC<{ state: ProjectileState }> = ({ state }
     ['--sy' as string]: `${sy}%`,
   } as React.CSSProperties;
 
+  const reducedCls = reducedMotion ? 'mv-reduced' : '';
+
+  // Protect / Wide Guard Hexagonal Shield Deflection Ripple
+  if (phase === 'shield-block') {
+    const isWide = moveId === 'wide_guard';
+    return (
+      <div className={`mv-layer mv-block-layer ${reducedCls}`} style={baseVars} aria-hidden>
+        <div
+          className={`mv-block-ripple ${isWide ? 'wide' : ''}`}
+          style={{ left: `${sx}%`, top: `${sy}%` }}
+        >
+          <svg className="mv-block-hex-svg" viewBox="0 0 180 180" aria-hidden>
+            <polygon
+              className="mv-block-hex-outer"
+              points="90,10 160,50 160,130 90,170 20,130 20,50"
+            />
+            <polygon
+              className="mv-block-hex-inner"
+              points="90,28 144,59 144,121 90,152 36,121 36,59"
+            />
+          </svg>
+          {!reducedMotion && (
+            <>
+              <div className="mv-block-wave" />
+              {N(6).map((i) => (
+                <span
+                  key={i}
+                  className="mv-block-spark"
+                  style={{ ['--a' as string]: `${i * 60 + 15}deg`, animationDelay: `${i * 0.025}s` }}
+                />
+              ))}
+            </>
+          )}
+          <div className="mv-block-label">{moveName || (isWide ? 'WIDE GUARD!' : 'PROTECTED!')}</div>
+        </div>
+      </div>
+    );
+  }
+
+  // Substitute Doll Hit / Shatter Cue
+  if (phase === 'sub-hit' || phase === 'sub-shatter') {
+    const shattered = phase === 'sub-shatter';
+    return (
+      <div className={`mv-layer mv-sub-layer ${reducedCls}`} style={baseVars} aria-hidden>
+        <div
+          className={`mv-sub-fx ${shattered ? 'shatter' : 'hit'}`}
+          style={{ left: `${sx}%`, top: `${sy}%` }}
+        >
+          <div className="mv-sub-ring" />
+          <div className="mv-sub-flash" />
+          {!reducedMotion &&
+            N(shattered ? 10 : 5).map((i) => (
+              <span
+                key={i}
+                className={shattered ? 'mv-sub-shard' : 'mv-sub-puff'}
+                style={{
+                  ['--a' as string]: `${i * (360 / (shattered ? 10 : 5))}deg`,
+                  animationDelay: `${(i % 3) * 0.03}s`,
+                }}
+              />
+            ))}
+          <div className={`mv-sub-label ${shattered ? 'shatter' : ''}`}>
+            {moveName || (shattered ? 'SUB SHATTERED!' : 'SUB BLOCKED!')}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Mega Evolution Transformation Burst
   if (phase === 'mega') {
     return (
-      <div className="mv-layer mv-mega-layer" style={baseVars} aria-hidden>
+      <div className={`mv-layer mv-mega-layer ${reducedCls}`} style={baseVars} aria-hidden>
         <div className="mv-mega-burst" style={{ left: `${sx}%`, top: `${sy}%` }}>
           <div className="mv-mega-helix" />
           <div className="mv-mega-flash" />
@@ -210,7 +297,7 @@ export const BattleProjectile: React.FC<{ state: ProjectileState }> = ({ state }
   const impact = isQuake ? 'quake' : isMultiStrike ? 'slash' : (IMPACT_KIND[moveType] || 'burst');
 
   return (
-    <div className={`mv-layer mv-${moveType.toLowerCase()}`} style={baseVars} aria-hidden>
+    <div className={`mv-layer mv-${moveType.toLowerCase()} ${reducedCls}`} style={baseVars} aria-hidden>
       {/* Signature Status Overlays (Protect, Trick Room, Tailwind, Screens) */}
       {phase === 'charge' && isShield && (
         <div className="mv-shield-dome" style={{ left: `${sx}%`, top: `${sy}%` }}>

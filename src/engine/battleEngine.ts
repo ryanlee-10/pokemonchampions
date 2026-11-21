@@ -5,6 +5,94 @@ import { calculateAllStats, getStatStageMultiplier } from './statCalc';
 import { calculateDamage, isGrounded, INTIMIDATE_IMMUNE, type CalcFieldConditions } from './damageCalc';
 import { hasSecondaryEffect, makesContact } from '../data/moveFlags';
 
+export const CHOICE_ITEMS = new Set(['choice_band', 'choice_specs', 'choice_scarf']);
+
+export const PROTECT_MOVE_IDS = new Set([
+  'protect',
+  'detect',
+  'spiky_shield',
+  'kings_shield',
+  'wide_guard',
+  'quick_guard'
+]);
+
+export const ALL_ADJACENT_MOVE_IDS = new Set([
+  'earthquake',
+  'surf',
+  'discharge',
+  'lava_plume',
+  'sludge_wave',
+  'bulldoze',
+  'brutal_swing',
+  'explosion'
+]);
+
+export const DOUBLES_ALLY_TARGET_MOVES = new Set([
+  'pollen_puff',
+  'milk_drink',
+  'heal_pulse',
+  'helping_hand',
+  'coaching',
+  'after_you'
+]);
+
+export const THAWING_MOVE_IDS = new Set([
+  'flare_blitz',
+  'flame_wheel',
+  'sacred_fire',
+  'scald',
+  'steam_eruption',
+  'burn_up',
+  'pyro_ball',
+  'scorching_sands',
+  'matcha_gotcha'
+]);
+
+export interface MoveRestriction {
+  blocked: boolean;
+  reason?: 'choice' | 'assault_vest' | 'taunt' | 'encore' | 'disabled' | 'no_pp';
+  label?: string;
+}
+
+export function getMoveRestriction(mon: ActivePokemonState, moveId: string): MoveRestriction {
+  const moveSlot = mon.moves.find((m) => m.move.id === moveId);
+  if (moveSlot && moveSlot.currentPp <= 0) {
+    return { blocked: true, reason: 'no_pp', label: '0 PP' };
+  }
+
+  const move = moveSlot?.move ?? MOVES_DATABASE[moveId];
+
+  if (!mon.itemConsumed && CHOICE_ITEMS.has(mon.item) && mon.lockedMoveId && mon.lockedMoveId !== moveId) {
+    return { blocked: true, reason: 'choice', label: 'CHOICE LOCKED' };
+  }
+
+  if (!mon.itemConsumed && mon.item === 'assault_vest' && move?.category === 'Status') {
+    return { blocked: true, reason: 'assault_vest', label: 'ASSAULT VEST' };
+  }
+
+  if ((mon.tauntTurns ?? 0) > 0 && move?.category === 'Status') {
+    return { blocked: true, reason: 'taunt', label: 'TAUNTED' };
+  }
+
+  if ((mon.encoreTurns ?? 0) > 0 && mon.encoreMoveId && mon.encoreMoveId !== moveId) {
+    return { blocked: true, reason: 'encore', label: 'ENCORED' };
+  }
+
+  if (mon.disabledMoveId === moveId && (mon.disabledMoveTurns === undefined || mon.disabledMoveTurns > 0)) {
+    return { blocked: true, reason: 'disabled', label: 'DISABLED' };
+  }
+
+  return { blocked: false };
+}
+
+export function getProtectSuccessRate(consecutiveProtectCount?: number): number {
+  return 1 / Math.pow(3, Math.max(0, consecutiveProtectCount ?? 0));
+}
+
+export function canTargetDoublesAlly(moveId: string): boolean {
+  return DOUBLES_ALLY_TARGET_MOVES.has(moveId);
+}
+
 export const SOUND_MOVES = new Set([
   'bug_buzz',
   'hyper_voice',
@@ -120,6 +208,10 @@ export const resetVolatileStatus = (pkmn: ActivePokemonState) => {
   pkmn.encoreTurns = undefined;
   pkmn.disabledMoveId = undefined;
   pkmn.disabledMoveTurns = undefined;
+  pkmn.lockedMoveId = undefined;
+  pkmn.consecutiveProtectCount = 0;
+  pkmn.yawnTurns = undefined;
+  pkmn.healBlockTurns = undefined;
 };
 
 export const applyEntranceHazards = (
@@ -481,6 +573,49 @@ export const resolveLeadEntranceAbilities = (
   return updatedField;
 };
 
+const rollSleepTurns = (): number => 1 + Math.floor(Math.random() * 3);
+
+const shouldThawOnHit = (moveType: string, moveId: string): boolean =>
+  moveType === 'Fire' ||
+  moveId === 'scald' ||
+  moveId === 'steam_eruption' ||
+  moveId === 'scorching_sands' ||
+  moveId === 'matcha_gotcha';
+
+const calculateBattleDamage = (
+  attacker: ActivePokemonState,
+  defender: ActivePokemonState,
+  move: ActivePokemonState['moves'][number]['move'],
+  format: BattleFormat,
+  forceCrit: boolean,
+  attackerTeam: ActivePokemonState[],
+  isDefenderAuroraVeilActive: boolean,
+  field: CalcFieldConditions
+) => {
+  let atkForCalc = attacker;
+  let defForCalc = defender;
+  if (!attacker.itemConsumed) {
+    if (attacker.item === 'choice_band') {
+      atkForCalc = {
+        ...attacker,
+        maxStats: { ...attacker.maxStats, attack: Math.floor(attacker.maxStats.attack * 1.5) }
+      };
+    } else if (attacker.item === 'choice_specs') {
+      atkForCalc = {
+        ...attacker,
+        maxStats: { ...attacker.maxStats, spAtk: Math.floor(attacker.maxStats.spAtk * 1.5) }
+      };
+    }
+  }
+  if (!defender.itemConsumed && defender.item === 'assault_vest') {
+    defForCalc = {
+      ...defender,
+      maxStats: { ...defender.maxStats, spDef: Math.floor(defender.maxStats.spDef * 1.5) }
+    };
+  }
+  return calculateDamage(atkForCalc, defForCalc, move, format, forceCrit, attackerTeam, isDefenderAuroraVeilActive, field);
+};
+
 export const resolveTurnCore = (
 
     myActs: BattleAction[],
@@ -510,13 +645,13 @@ export const resolveTurnCore = (
     };
 
     // Deep clone team states and field
-    let nextMyTeam = currentHostTeam.map((p) => ({
+    const nextMyTeam: ActivePokemonState[] = currentHostTeam.map((p) => ({
       ...p,
       activeTypes: p.activeTypes ? [...p.activeTypes] : undefined,
       statStages: { ...p.statStages },
       moves: p.moves.map((m) => ({ ...m }))
     }));
-    let nextOppTeam = currentGuestTeam.map((p) => ({
+    const nextOppTeam: ActivePokemonState[] = currentGuestTeam.map((p) => ({
       ...p,
       activeTypes: p.activeTypes ? [...p.activeTypes] : undefined,
       statStages: { ...p.statStages },
@@ -588,6 +723,38 @@ export const resolveTurnCore = (
     // Track conditions activated during this turn so they don't decrement on the setup turn
     const conditionsSetThisTurn = new Set<string>();
     const executedActionIndices = new Set<number>();
+    const pendingActionIndices = allActions.map((_, idx) => idx);
+    let afterYouNextActionIdx: number | null = null;
+
+    const getSleepBlockReason = (
+      target: ActivePokemonState,
+      targetTeam: ActivePokemonState[],
+      targetActiveSlots: number[]
+    ): string | null => {
+      if (target.status) return `${target.nickname} already has a status condition!`;
+      if (activeField.terrain === 'Electric' && isGrounded(target)) {
+        return `⚡ Electric Terrain prevented ${target.nickname} from falling asleep!`;
+      }
+      if (activeField.terrain === 'Misty' && isGrounded(target)) {
+        return `🌫️ Misty Terrain protected ${target.nickname} from status conditions!`;
+      }
+      if (
+        target.ability === 'Insomnia' ||
+        target.ability === 'Vital Spirit' ||
+        target.ability === 'Sweet Veil' ||
+        target.ability === 'Comatose'
+      ) {
+        return `🛡️ ${target.nickname}'s ${target.ability} prevents sleep!`;
+      }
+      const allyHasSweetVeil = targetActiveSlots.some((idx) => {
+        const ally = targetTeam[idx];
+        return Boolean(ally && !ally.isFainted && ally.currentHp > 0 && ally.ability === 'Sweet Veil');
+      });
+      if (allyHasSweetVeil) {
+        return `🍬 Sweet Veil prevented ${target.nickname} from falling asleep!`;
+      }
+      return null;
+    };
 
     // Execute actions dynamically in Gen 8/9 & Pokémon Champions Speed order:
     // Re-evaluate priority, effective Speed (Tailwind, Trick Room, Weather/Terrain abilities,
@@ -635,6 +802,7 @@ export const resolveTurnCore = (
               id: attacker.instanceId
             });
             attacker.status = undefined;
+            attacker.sleepTurns = undefined;
           }
 
           const slotPos = attackerActiveIndices.indexOf(actorTeamIndex);
@@ -713,6 +881,7 @@ export const resolveTurnCore = (
       // Handle Flinching
       if (attacker.isFlinched) {
         attacker.isFlinched = false;
+        attacker.consecutiveProtectCount = 0;
         pushLog(`😵 ${attacker.nickname} flinched and couldn't move!`);
         return;
       }
@@ -720,6 +889,7 @@ export const resolveTurnCore = (
       // Handle Recharge turn requirement
       if (attacker.mustRecharge) {
         attacker.mustRecharge = false;
+        attacker.consecutiveProtectCount = 0;
         pushLog(`${attacker.nickname} must recharge and cannot move!`);
         return;
       }
@@ -727,6 +897,20 @@ export const resolveTurnCore = (
       if (action.type === 'MOVE' && action.moveId) {
         let move = MOVES_DATABASE[action.moveId];
         if (!move) return;
+
+        // Sleep countdown before acting (1–3 turns; wakes automatically when sleepTurns <= 0)
+        if (attacker.status === 'Sleep') {
+          attacker.sleepTurns = (attacker.sleepTurns ?? rollSleepTurns()) - 1;
+          if (attacker.sleepTurns <= 0) {
+            attacker.status = undefined;
+            attacker.sleepTurns = undefined;
+            pushLog(`☀️ ${attacker.nickname} woke up!`, { kind: 'status', id: attacker.instanceId });
+          } else {
+            attacker.consecutiveProtectCount = 0;
+            pushLog(`💤 ${attacker.nickname} is fast asleep!`, { kind: 'status', id: attacker.instanceId });
+            return;
+          }
+        }
 
         // Reset Destiny Bond when Pokémon takes an action
         attacker.isDestinyBond = false;
@@ -741,10 +925,43 @@ export const resolveTurnCore = (
           }
         }
 
+        // Freeze check: thawing moves immediately defrost; otherwise 20% natural thaw chance
+        if (attacker.status === 'Freeze') {
+          if (THAWING_MOVE_IDS.has(move.id)) {
+            attacker.status = undefined;
+            pushLog(`🔥 ${attacker.nickname} thawed out with ${move.name}!`, { kind: 'status', id: attacker.instanceId });
+          } else if (Math.random() < 0.2) {
+            attacker.status = undefined;
+            pushLog(`☀️ ${attacker.nickname} thawed out!`, { kind: 'status', id: attacker.instanceId });
+          } else {
+            attacker.consecutiveProtectCount = 0;
+            pushLog(`❄️ ${attacker.nickname} is frozen solid!`, { kind: 'status', id: attacker.instanceId });
+            return;
+          }
+        }
+
+        // Choice Item Lock (Choice Band / Choice Specs / Choice Scarf)
+        if (!attacker.itemConsumed && CHOICE_ITEMS.has(attacker.item) && attacker.lockedMoveId && attacker.lockedMoveId !== move.id) {
+          const lockedMove = MOVES_DATABASE[attacker.lockedMoveId];
+          pushLog(`🔒 ${attacker.nickname} is locked into ${lockedMove?.name || attacker.lockedMoveId}!`);
+          attacker.lastMoveFailed = true;
+          attacker.consecutiveProtectCount = 0;
+          return;
+        }
+
+        // Assault Vest blocks Status category moves
+        if (!attacker.itemConsumed && attacker.item === 'assault_vest' && move.category === 'Status') {
+          pushLog(`🛡️ ${attacker.nickname}'s Assault Vest prevents it from using ${move.name}!`);
+          attacker.lastMoveFailed = true;
+          attacker.consecutiveProtectCount = 0;
+          return;
+        }
+
         // Check disabled move (Cursed Body / Disable)
         if (attacker.disabledMoveId === move.id) {
           pushLog(`🚫 ${attacker.nickname}'s ${move.name} is disabled and cannot be used!`);
           attacker.lastMoveFailed = true;
+          attacker.consecutiveProtectCount = 0;
           return;
         }
 
@@ -752,6 +969,7 @@ export const resolveTurnCore = (
         if (attacker.tauntTurns && attacker.tauntTurns > 0 && move.category === 'Status') {
           pushLog(`🤬 ${attacker.nickname} is taunted and cannot use ${move.name}!`);
           attacker.lastMoveFailed = true;
+          attacker.consecutiveProtectCount = 0;
           return;
         }
 
@@ -759,7 +977,18 @@ export const resolveTurnCore = (
         if (attacker.throatChopTurns && attacker.throatChopTurns > 0 && SOUND_MOVES.has(move.id)) {
           pushLog(`🔇 ${attacker.nickname} cannot use sound moves due to Throat Chop!`);
           attacker.lastMoveFailed = true;
+          attacker.consecutiveProtectCount = 0;
           return;
+        }
+
+        // Lock Choice item onto first move used
+        if (!attacker.itemConsumed && CHOICE_ITEMS.has(attacker.item) && !attacker.lockedMoveId) {
+          attacker.lockedMoveId = move.id;
+        }
+
+        // Using any non-protect move resets the consecutive Protect counter
+        if (!PROTECT_MOVE_IDS.has(move.id)) {
+          attacker.consecutiveProtectCount = 0;
         }
 
         attacker.lastUsedMoveId = move.id;
@@ -840,17 +1069,36 @@ export const resolveTurnCore = (
           else if (activeField.weather === 'Snow') visualMoveType = 'Ice';
         }
 
+        const getActiveAlly = (): ActivePokemonState | undefined => {
+          if (format !== 'Doubles') return undefined;
+          const allyIdx = attackerActiveIndices.find((idx) => idx !== actorTeamIndex);
+          if (allyIdx === undefined) return undefined;
+          const ally = attackerTeam[allyIdx];
+          return ally && !ally.isFainted && ally.currentHp > 0 ? ally : undefined;
+        };
+
+        const isAllAdjacentMove = move.target === 'AllAdjacent' || ALL_ADJACENT_MOVE_IDS.has(move.id);
+
         const resolvedTargetIds: string[] = (() => {
+          if (format === 'Doubles' && action.targetAlly && canTargetDoublesAlly(move.id)) {
+            const ally = getActiveAlly();
+            return ally ? [ally.instanceId] : [];
+          }
           if (move.target === 'Self') return [attacker.instanceId];
           if (move.target === 'Ally') {
-            const allyIdx = attackerActiveIndices.find((idx) => idx !== actorTeamIndex);
-            return allyIdx !== undefined && attackerTeam[allyIdx] ? [attackerTeam[allyIdx].instanceId] : [attacker.instanceId];
+            const ally = getActiveAlly();
+            return ally ? [ally.instanceId] : [attacker.instanceId];
           }
-          if (move.target === 'SpreadEnemies' || move.target === 'AllAdjacent') {
-            return defenderActiveIndices
+          if (move.target === 'SpreadEnemies' || isAllAdjacentMove) {
+            const ids = defenderActiveIndices
               .map((idx) => defenderTeam[idx])
               .filter((p) => p && !p.isFainted && p.currentHp > 0)
               .map((p) => p.instanceId);
+            if (format === 'Doubles' && isAllAdjacentMove) {
+              const ally = getActiveAlly();
+              if (ally) ids.push(ally.instanceId);
+            }
+            return ids;
           }
           const tSlot = action.targetSlot || 0;
           const redirector = format === 'Doubles'
@@ -890,6 +1138,33 @@ export const resolveTurnCore = (
           pushLog(`${attacker.nickname} used ${move.name}!`, moveLogMeta);
         }
 
+        // Pollen Puff ally targeting in Doubles: heals ally 50% max HP (respecting Heal Block)
+        if (move.id === 'pollen_puff' && format === 'Doubles' && action.targetAlly) {
+          const ally = getActiveAlly();
+          if (!ally) {
+            pushLog(`There was no ally for ${attacker.nickname}'s Pollen Puff!`);
+            attacker.lastMoveFailed = true;
+            return;
+          }
+          if ((ally.healBlockTurns ?? 0) > 0) {
+            pushLog(`🚫 ${ally.nickname} is prevented from healing by Heal Block!`);
+            attacker.lastMoveFailed = true;
+            return;
+          }
+          if (ally.currentHp >= ally.maxStats.hp) {
+            pushLog(`${ally.nickname}'s HP is already full!`);
+            return;
+          }
+          const healAmount = Math.max(1, Math.floor(ally.maxStats.hp / 2));
+          ally.currentHp = Math.min(ally.maxStats.hp, ally.currentHp + healAmount);
+          pushLog(`🌼 ${attacker.nickname}'s Pollen Puff restored ${ally.nickname}'s HP! (+${healAmount} HP)`, {
+            kind: 'heal',
+            id: ally.instanceId,
+            amount: healAmount
+          });
+          return;
+        }
+
         // Double Shock: User loses Electric typing until switched out
         if (move.id === 'double_shock') {
           const currentTypes = attacker.activeTypes || attacker.species.types;
@@ -899,7 +1174,7 @@ export const resolveTurnCore = (
           }
         }
 
-        const checkMoveHit = (m: typeof move, _atk: typeof attacker, def: typeof attacker): boolean => {
+        const checkMoveHit = (m: typeof move, _atk: ActivePokemonState, def: ActivePokemonState): boolean => {
           if (_atk.ability === 'No Guard' || def.ability === 'No Guard') return true;
           if (def.isGlaiveRushVulnerable) return true; // All moves hit during Glaive Rush vulnerability
           if (activeField.weather === 'Rain' && (m.id === 'thunder' || m.id === 'hurricane')) return true;
@@ -1024,7 +1299,17 @@ export const resolveTurnCore = (
 
         // --- NON-DAMAGING / STATUS MOVES EXECUTION ---
         if (move.category === 'Status' || move.power === 0) {
-          // 1. Protect & Shield variants
+          // 1. Protect & Shield variants (consecutive Protect 1/3^n decay)
+          if (PROTECT_MOVE_IDS.has(move.id)) {
+            const successRate = getProtectSuccessRate(attacker.consecutiveProtectCount);
+            if (Math.random() >= successRate) {
+              attacker.consecutiveProtectCount = 0;
+              attacker.lastMoveFailed = true;
+              pushLog(`${attacker.nickname} used ${move.name}... but it failed!`);
+              return;
+            }
+            attacker.consecutiveProtectCount = (attacker.consecutiveProtectCount ?? 0) + 1;
+          }
           if (move.id === 'protect' || move.id === 'detect' || move.id === 'spiky_shield' || move.id === 'kings_shield') {
             if (move.id === 'kings_shield' && attacker.ability === 'Stance Change' && attacker.isBladeForme) {
               const prevAtk = attacker.maxStats.attack;
@@ -1193,6 +1478,36 @@ export const resolveTurnCore = (
 
           // 6. Healing & Recovery
           if (move.id === 'recover' || move.id === 'roost' || move.id === 'slack_off' || move.id === 'soft_boiled' || move.id === 'milk_drink') {
+            if (move.id === 'milk_drink' && format === 'Doubles' && action.targetAlly) {
+              const ally = getActiveAlly();
+              if (!ally) {
+                pushLog(`There was no ally for ${attacker.nickname}'s Milk Drink!`);
+                attacker.lastMoveFailed = true;
+                return;
+              }
+              if ((ally.healBlockTurns ?? 0) > 0) {
+                pushLog(`🚫 ${ally.nickname} is prevented from healing by Heal Block!`);
+                attacker.lastMoveFailed = true;
+                return;
+              }
+              if (ally.currentHp >= ally.maxStats.hp) {
+                pushLog(`${ally.nickname}'s HP is already full!`);
+                return;
+              }
+              const healAmount = Math.max(1, Math.floor(ally.maxStats.hp / 2));
+              ally.currentHp = Math.min(ally.maxStats.hp, ally.currentHp + healAmount);
+              pushLog(`🥛 ${attacker.nickname} shared Milk Drink with ${ally.nickname}! (+${healAmount} HP)`, {
+                kind: 'heal',
+                id: ally.instanceId,
+                amount: healAmount
+              });
+              return;
+            }
+            if ((attacker.healBlockTurns ?? 0) > 0) {
+              pushLog(`🚫 ${attacker.nickname} is prevented from healing by Heal Block!`);
+              attacker.lastMoveFailed = true;
+              return;
+            }
             if (attacker.currentHp >= attacker.maxStats.hp) {
               pushLog(`${attacker.nickname}'s HP is already full!`);
               return;
@@ -1207,6 +1522,11 @@ export const resolveTurnCore = (
             return;
           }
           if (move.id === 'synthesis' || move.id === 'moonlight' || move.id === 'morning_sun') {
+            if ((attacker.healBlockTurns ?? 0) > 0) {
+              pushLog(`🚫 ${attacker.nickname} is prevented from healing by Heal Block!`);
+              attacker.lastMoveFailed = true;
+              return;
+            }
             if (attacker.currentHp >= attacker.maxStats.hp) {
               pushLog(`${attacker.nickname}'s HP is already full!`);
               return;
@@ -1222,6 +1542,11 @@ export const resolveTurnCore = (
             return;
           }
           if (move.id === 'rest') {
+            if ((attacker.healBlockTurns ?? 0) > 0) {
+              pushLog(`🚫 ${attacker.nickname} is prevented from healing by Heal Block!`);
+              attacker.lastMoveFailed = true;
+              return;
+            }
             if (attacker.currentHp >= attacker.maxStats.hp && !attacker.status) {
               pushLog(`${attacker.nickname} is already completely healthy!`);
               return;
@@ -1229,6 +1554,7 @@ export const resolveTurnCore = (
             const healAmount = Math.max(0, attacker.maxStats.hp - attacker.currentHp);
             attacker.currentHp = attacker.maxStats.hp;
             attacker.status = 'Sleep';
+            attacker.sleepTurns = 2;
             pushLog(`💤 ${attacker.nickname} went to sleep and became healthy! (+${healAmount} HP)`, {
               kind: 'heal',
               id: attacker.instanceId,
@@ -1237,16 +1563,28 @@ export const resolveTurnCore = (
             return;
           }
           if (move.id === 'heal_pulse') {
-            const allyIdx = format === 'Doubles' ? attackerActiveIndices.find((idx) => idx !== actorTeamIndex) : undefined;
-            const targetAlly = allyIdx !== undefined ? attackerTeam[allyIdx] : attacker;
-            if (targetAlly && !targetAlly.isFainted && targetAlly.currentHp < targetAlly.maxStats.hp) {
-              const healAmount = Math.max(1, Math.floor(targetAlly.maxStats.hp / 2));
-              targetAlly.currentHp = Math.min(targetAlly.maxStats.hp, targetAlly.currentHp + healAmount);
-              pushLog(`💖 ${attacker.nickname} healed ${targetAlly.nickname} with Heal Pulse! (+${healAmount} HP)`, {
+            const targetMon = format === 'Doubles' ? getActiveAlly() : attacker;
+            if (!targetMon) {
+              pushLog(`There was no ally for ${attacker.nickname}'s Heal Pulse!`);
+              attacker.lastMoveFailed = true;
+              return;
+            }
+            if ((targetMon.healBlockTurns ?? 0) > 0) {
+              pushLog(`🚫 ${targetMon.nickname} is prevented from healing by Heal Block!`);
+              attacker.lastMoveFailed = true;
+              return;
+            }
+            if (targetMon.currentHp < targetMon.maxStats.hp) {
+              const healFrac = attacker.ability === 'Mega Launcher' ? 0.75 : 0.5;
+              const healAmount = Math.max(1, Math.floor(targetMon.maxStats.hp * healFrac));
+              targetMon.currentHp = Math.min(targetMon.maxStats.hp, targetMon.currentHp + healAmount);
+              pushLog(`💖 ${attacker.nickname} healed ${targetMon.nickname} with Heal Pulse! (+${healAmount} HP)`, {
                 kind: 'heal',
-                id: targetAlly.instanceId,
+                id: targetMon.instanceId,
                 amount: healAmount
               });
+            } else {
+              pushLog(`${targetMon.nickname}'s HP is already full!`);
             }
             return;
           }
@@ -1351,14 +1689,40 @@ export const resolveTurnCore = (
             return;
           }
 
-          // 8. Self & Ally Buffs (Swords Dance, Nasty Plot, Quiver Dance, Dragon Dance, Calm Mind, Bulk Up, Coaching, Shell Smash, Coil, Curse, Stockpile, Iron Defense)
+          // 8. Self & Ally Buffs (Swords Dance, Nasty Plot, Quiver Dance, Dragon Dance, Calm Mind, Bulk Up, Coaching, Helping Hand, After You, Shell Smash, Coil, Curse, Stockpile, Iron Defense)
+          if (move.id === 'helping_hand') {
+            const ally = getActiveAlly();
+            if (ally) {
+              ally.isHelpingHandActive = true;
+              pushLog(`🤝 ${attacker.nickname} boosted ${ally.nickname}'s power with Helping Hand!`);
+            } else {
+              pushLog(`${attacker.nickname} used Helping Hand... but it failed!`);
+              attacker.lastMoveFailed = true;
+            }
+            return;
+          }
+          if (move.id === 'after_you') {
+            const ally = getActiveAlly();
+            const allyTeamIdx = format === 'Doubles' ? attackerActiveIndices.find((idx) => idx !== actorTeamIndex) : undefined;
+            const pendingAllyActionIdx = allyTeamIdx !== undefined
+              ? pendingActionIndices.find((idx) => allActions[idx].isMyAction === isMyAction && allActions[idx].actorTeamIndex === allyTeamIdx)
+              : undefined;
+            if (ally && pendingAllyActionIdx !== undefined) {
+              afterYouNextActionIdx = pendingAllyActionIdx;
+              pushLog(`✨ ${attacker.nickname} cleared the way for ${ally.nickname} to act next!`);
+            } else {
+              pushLog(`${attacker.nickname} used After You... but it failed!`);
+              attacker.lastMoveFailed = true;
+            }
+            return;
+          }
           if (move.id === 'coaching') {
-            let coachTarget = attacker;
-            if (format === 'Doubles') {
-              const allySlotIdx = attackerActiveIndices.find((idx) => idx !== actorTeamIndex);
-              if (allySlotIdx !== undefined && attackerTeam[allySlotIdx] && !attackerTeam[allySlotIdx].isFainted) {
-                coachTarget = attackerTeam[allySlotIdx];
-              }
+            const ally = getActiveAlly();
+            const coachTarget = format === 'Doubles' ? (ally ?? (action.targetAlly ? undefined : attacker)) : attacker;
+            if (!coachTarget) {
+              pushLog(`${attacker.nickname} used Coaching... but there was no ally!`);
+              attacker.lastMoveFailed = true;
+              return;
             }
             applyStatStages(coachTarget, 'attack', 1);
             applyStatStages(coachTarget, 'defense', 1);
@@ -1460,30 +1824,42 @@ export const resolveTurnCore = (
             return;
           }
 
-          // Sleep moves: spore, sleep_powder, hypnosis, yawn
-          if (move.id === 'spore' || move.id === 'sleep_powder' || move.id === 'hypnosis' || move.id === 'yawn') {
+          // Yawn: makes target drowsy (2 turns -> decrements at end of turn -> falls asleep at 0)
+          if (move.id === 'yawn') {
+            if (defender.status) {
+              pushLog(`${defender.nickname} already has a status condition!`);
+              attacker.lastMoveFailed = true;
+              return;
+            }
+            if (defender.yawnTurns && defender.yawnTurns > 0) {
+              pushLog(`${defender.nickname} is already drowsy!`);
+              attacker.lastMoveFailed = true;
+              return;
+            }
+            const sleepBlock = getSleepBlockReason(defender, defenderTeam, defenderActiveIndices);
+            if (sleepBlock) {
+              pushLog(sleepBlock, { kind: 'ability', id: defender.instanceId });
+              return;
+            }
+            defender.yawnTurns = 2;
+            pushLog(`🥱 ${defender.nickname} grew drowsy!`, { kind: 'status', id: defender.instanceId });
+            return;
+          }
+
+          // Sleep moves: spore, sleep_powder, hypnosis
+          if (move.id === 'spore' || move.id === 'sleep_powder' || move.id === 'hypnosis') {
             const defTypes = defender.activeTypes || defender.species.types;
             if ((move.id === 'spore' || move.id === 'sleep_powder') && defTypes.includes('Grass')) {
               pushLog(`🍃 Grass-type Pokémon are immune to powder moves!`);
               return;
             }
-            if (activeField.terrain === 'Electric' && isGrounded(defender)) {
-              pushLog(`⚡ Electric Terrain prevented ${defender.nickname} from falling asleep!`);
-              return;
-            }
-            if (activeField.terrain === 'Misty' && isGrounded(defender)) {
-              pushLog(`🌫️ Misty Terrain protected ${defender.nickname} from status conditions!`);
-              return;
-            }
-            if (defender.status) {
-              pushLog(`${defender.nickname} already has a status condition!`);
-              return;
-            }
-            if (defender.ability === 'Insomnia' || defender.ability === 'Vital Spirit') {
-              pushLog(`🛡️ ${defender.nickname}'s ${defender.ability} prevents sleep!`, { kind: 'ability', id: defender.instanceId });
+            const sleepBlock = getSleepBlockReason(defender, defenderTeam, defenderActiveIndices);
+            if (sleepBlock) {
+              pushLog(sleepBlock, { kind: 'ability', id: defender.instanceId });
               return;
             }
             defender.status = 'Sleep';
+            defender.sleepTurns = rollSleepTurns();
             pushLog(`😴 ${defender.nickname} fell asleep!`, { kind: 'status', id: defender.instanceId });
             return;
           }
@@ -1702,6 +2078,8 @@ export const resolveTurnCore = (
             const userItem = attacker.item;
             attacker.item = defender.item;
             defender.item = userItem;
+            attacker.lockedMoveId = undefined;
+            defender.lockedMoveId = undefined;
             pushLog(`🔄 ${attacker.nickname} swapped items with ${defender.nickname}!`);
             return;
           }
@@ -1773,18 +2151,6 @@ export const resolveTurnCore = (
           }
 
           // Redirection, Hazards & Field Status
-          if (move.id === 'helping_hand') {
-            if (format === 'Doubles') {
-              const allySlotIdx = attackerActiveIndices.find((idx) => idx !== actorTeamIndex);
-              if (allySlotIdx !== undefined && attackerTeam[allySlotIdx] && !attackerTeam[allySlotIdx].isFainted) {
-                attackerTeam[allySlotIdx].isHelpingHandActive = true;
-                pushLog(`🤝 ${attacker.nickname} boosted ${attackerTeam[allySlotIdx].nickname}'s power with Helping Hand!`);
-                return;
-              }
-            }
-            pushLog(`🤝 ${attacker.nickname} is ready to help its ally!`);
-            return;
-          }
           if (move.id === 'follow_me' || move.id === 'rage_powder') {
             attacker.isFollowMeActive = true;
             pushLog(`🎯 ${attacker.nickname} drew all attention to itself!`);
@@ -1891,24 +2257,29 @@ export const resolveTurnCore = (
         const isFairyAuraActive = [...hostActiveSlots.map((i) => nextMyTeam[i]), ...guestActiveSlots.map((i) => nextOppTeam[i])]
           .some((p) => p && !p.isFainted && p.currentHp > 0 && p.ability === 'Fairy Aura');
 
-        const makeDefFieldFor = (targetMon: ActivePokemonState): CalcFieldConditions => ({
-          weather: activeField.weather,
-          terrain: activeField.terrain,
-          fairyAura: isFairyAuraActive,
-          friendGuard: format === 'Doubles' && defenderActiveIndices.some((idx) => {
-            const ally = defenderTeam[idx];
-            return ally && !ally.isFainted && ally.currentHp > 0 && ally.instanceId !== targetMon.instanceId && ally.ability === 'Friend Guard';
-          }),
-          auroraVeil: isMyAction
-            ? Boolean(activeField.auroraVeilTeam2 && activeField.auroraVeilTeam2 > 0)
-            : Boolean(activeField.auroraVeilTeam1 && activeField.auroraVeilTeam1 > 0),
-          reflect: isMyAction
-            ? Boolean(activeField.reflectTeam2 && activeField.reflectTeam2 > 0)
-            : Boolean(activeField.reflectTeam1 && activeField.reflectTeam1 > 0),
-          lightScreen: isMyAction
-            ? Boolean(activeField.lightScreenTeam2 && activeField.lightScreenTeam2 > 0)
-            : Boolean(activeField.lightScreenTeam1 && activeField.lightScreenTeam1 > 0),
-        });
+        const makeDefFieldFor = (targetMon: ActivePokemonState, targetIsAlly = false): CalcFieldConditions => {
+          const targetSideIsTeam1 = targetIsAlly ? isMyAction : !isMyAction;
+          const targetSideTeam = targetIsAlly ? attackerTeam : defenderTeam;
+          const targetSideActive = targetIsAlly ? attackerActiveIndices : defenderActiveIndices;
+          return {
+            weather: activeField.weather,
+            terrain: activeField.terrain,
+            fairyAura: isFairyAuraActive,
+            friendGuard: format === 'Doubles' && targetSideActive.some((idx) => {
+              const ally = targetSideTeam[idx];
+              return ally && !ally.isFainted && ally.currentHp > 0 && ally.instanceId !== targetMon.instanceId && ally.ability === 'Friend Guard';
+            }),
+            auroraVeil: targetSideIsTeam1
+              ? Boolean(activeField.auroraVeilTeam1 && activeField.auroraVeilTeam1 > 0)
+              : Boolean(activeField.auroraVeilTeam2 && activeField.auroraVeilTeam2 > 0),
+            reflect: targetSideIsTeam1
+              ? Boolean(activeField.reflectTeam1 && activeField.reflectTeam1 > 0)
+              : Boolean(activeField.reflectTeam2 && activeField.reflectTeam2 > 0),
+            lightScreen: targetSideIsTeam1
+              ? Boolean(activeField.lightScreenTeam1 && activeField.lightScreenTeam1 > 0)
+              : Boolean(activeField.lightScreenTeam2 && activeField.lightScreenTeam2 > 0),
+          };
+        };
         const defField: CalcFieldConditions = {
           weather: activeField.weather,
           terrain: activeField.terrain,
@@ -1954,7 +2325,7 @@ export const resolveTurnCore = (
           }
         };
 
-        const applyMoveSecondaryEffects = (m: typeof move, atk: typeof attacker, def: typeof attacker, damageDealt: number) => {
+        const applyMoveSecondaryEffects = (m: typeof move, atk: ActivePokemonState, def: ActivePokemonState, damageDealt: number) => {
           // Sheer Force negates secondary effects
           if (atk.ability === 'Sheer Force' && hasSecondaryEffect(m)) {
             return;
@@ -1999,8 +2370,8 @@ export const resolveTurnCore = (
               pushLog(`❄️ ${def.nickname}'s Thermal Exchange prevents burns!`, { kind: 'ability', id: def.instanceId });
               return;
             }
-            if (def.ability === 'Sweet Veil' && m.statusEffect === 'Sleep') {
-              pushLog(`🍬 ${def.nickname}'s Sweet Veil prevents sleep!`, { kind: 'ability', id: def.instanceId });
+            if ((def.ability === 'Sweet Veil' || def.ability === 'Insomnia' || def.ability === 'Vital Spirit' || def.ability === 'Comatose') && m.statusEffect === 'Sleep') {
+              pushLog(`🛡️ ${def.nickname}'s ${def.ability} prevents sleep!`, { kind: 'ability', id: def.instanceId });
               return;
             }
             if (def.ability === 'Leaf Guard' && activeField.weather === 'Sun') {
@@ -2011,6 +2382,9 @@ export const resolveTurnCore = (
             const chance = m.statusChance ?? 100;
             if (Math.random() * 100 < chance) {
               def.status = m.statusEffect;
+              if (m.statusEffect === 'Sleep') {
+                def.sleepTurns = rollSleepTurns();
+              }
               const statusEmoji: Record<string, string> = {
                 Burn: '🔥',
                 Paralysis: '⚡',
@@ -2047,26 +2421,53 @@ export const resolveTurnCore = (
           }
         };
 
-        if (move.target === 'SpreadEnemies') {
-          // Hits all active defender slots in 2v2
+        if (move.target === 'SpreadEnemies' || isAllAdjacentMove) {
+          // Hits all active defender slots in 2v2, PLUS active ally for AllAdjacent moves in Doubles
+          const spreadTargets: { defender: ActivePokemonState; isAlly: boolean }[] = [];
           defenderActiveIndices.forEach((defSlotIdx) => {
-            const defender = defenderTeam[defSlotIdx];
-            if (defender && !defender.isFainted) {
-              // Psychic Terrain blocks priority attacks against grounded targets
-              if (activeField.terrain === 'Psychic' && moveEffectivePriority > 0 && isGrounded(defender)) {
+            const d = defenderTeam[defSlotIdx];
+            if (d && !d.isFainted && d.currentHp > 0) {
+              spreadTargets.push({ defender: d, isAlly: false });
+            }
+          });
+          if (format === 'Doubles' && isAllAdjacentMove) {
+            attackerActiveIndices.forEach((allySlotIdx) => {
+              if (allySlotIdx === actorTeamIndex) return;
+              const allyMon = attackerTeam[allySlotIdx];
+              if (allyMon && !allyMon.isFainted && allyMon.currentHp > 0) {
+                spreadTargets.push({ defender: allyMon, isAlly: true });
+              }
+            });
+          }
+
+          spreadTargets.forEach(({ defender, isAlly }) => {
+            if (defender && !defender.isFainted && defender.currentHp > 0) {
+              // Telepathy protects ally from ally's spread attacks in Doubles
+              if (isAlly && defender.ability === 'Telepathy' && attacker.ability !== 'Mold Breaker') {
+                pushLog(`🧠 ${defender.nickname} avoided its ally's ${move.name} with Telepathy!`, {
+                  kind: 'ability',
+                  id: defender.instanceId
+                });
+                return;
+              }
+
+              // Psychic Terrain blocks opposing priority attacks against grounded targets
+              if (!isAlly && activeField.terrain === 'Psychic' && moveEffectivePriority > 0 && isGrounded(defender)) {
                 pushLog(`🔮 Psychic Terrain protected ${defender.nickname} from ${attacker.nickname}'s ${move.name}!`);
                 return;
               }
 
               // Armor Tail & Queenly Majesty block opposing priority moves
-              const activeSpreadDefs = defenderTeam.filter((p) => p && !p.isFainted && p.currentHp > 0);
-              const spreadPriorityBlocker = activeSpreadDefs.find((p) => p.ability === 'Armor Tail' || p.ability === 'Queenly Majesty');
-              if (spreadPriorityBlocker && moveEffectivePriority > 0) {
-                pushLog(`👑 ${spreadPriorityBlocker.nickname}'s ${spreadPriorityBlocker.ability} blocked ${attacker.nickname}'s ${move.name}!`, {
-                  kind: 'ability',
-                  id: spreadPriorityBlocker.instanceId
-                });
-                return;
+              if (!isAlly) {
+                const activeSpreadDefs = defenderTeam.filter((p) => p && !p.isFainted && p.currentHp > 0);
+                const spreadPriorityBlocker = activeSpreadDefs.find((p) => p.ability === 'Armor Tail' || p.ability === 'Queenly Majesty');
+                if (spreadPriorityBlocker && moveEffectivePriority > 0) {
+                  pushLog(`👑 ${spreadPriorityBlocker.nickname}'s ${spreadPriorityBlocker.ability} blocked ${attacker.nickname}'s ${move.name}!`, {
+                    kind: 'ability',
+                    id: spreadPriorityBlocker.instanceId
+                  });
+                  return;
+                }
               }
 
               let piercingMult = 1;
@@ -2092,26 +2493,64 @@ export const resolveTurnCore = (
                 }
               }
 
-              // Type Absorption Abilities (Flash Fire, Water Absorb, Volt Absorb, Sap Sipper)
+              // Ground immunity: Levitate, Air Balloon, Earth Eater
+              if (visualMoveType === 'Ground') {
+                if (defender.ability === 'Levitate' && attacker.ability !== 'Mold Breaker') {
+                  pushLog(`🎈 ${defender.nickname}'s Levitate made it immune to ${move.name}!`, { kind: 'ability', id: defender.instanceId });
+                  return;
+                }
+                if (defender.item === 'air_balloon' && !defender.itemConsumed) {
+                  pushLog(`🎈 ${defender.nickname}'s Air Balloon made it immune to ${move.name}!`);
+                  return;
+                }
+                if (defender.ability === 'Earth Eater' && attacker.ability !== 'Mold Breaker') {
+                  const heal = Math.max(1, Math.floor(defender.maxStats.hp / 4));
+                  defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + heal);
+                  pushLog(`🪨 ${defender.nickname}'s Earth Eater restored its HP! (+${heal} HP)`, { kind: 'heal', id: defender.instanceId, amount: heal });
+                  return;
+                }
+              }
+
+              // Type Absorption Abilities (Flash Fire, Well-Baked Body, Water Absorb, Dry Skin, Storm Drain, Volt Absorb, Lightning Rod, Motor Drive, Sap Sipper)
               if (attacker.ability !== 'Mold Breaker') {
-                if (move.type === 'Fire' && defender.ability === 'Flash Fire') {
+                if (visualMoveType === 'Fire' && defender.ability === 'Flash Fire') {
                   defender.hasFlashFireActive = true;
                   pushLog(`🔥 ${defender.nickname}'s Flash Fire absorbed the Fire attack and boosted its Fire power!`, { kind: 'ability', id: defender.instanceId });
                   return;
                 }
-                if (move.type === 'Water' && defender.ability === 'Water Absorb') {
-                  const heal = Math.floor(defender.maxStats.hp / 4);
-                  defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + heal);
-                  pushLog(`💧 ${defender.nickname}'s Water Absorb restored its HP! (+${heal} HP)`, { kind: 'heal', id: defender.instanceId, amount: heal });
+                if (visualMoveType === 'Fire' && defender.ability === 'Well-Baked Body') {
+                  applyStatStages(defender, 'defense', 2);
+                  pushLog(`🍞 ${defender.nickname}'s Well-Baked Body absorbed the Fire attack!`, { kind: 'ability', id: defender.instanceId });
                   return;
                 }
-                if (move.type === 'Electric' && defender.ability === 'Volt Absorb') {
-                  const heal = Math.floor(defender.maxStats.hp / 4);
+                if (visualMoveType === 'Water' && (defender.ability === 'Water Absorb' || defender.ability === 'Dry Skin')) {
+                  const heal = Math.max(1, Math.floor(defender.maxStats.hp / 4));
+                  defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + heal);
+                  pushLog(`💧 ${defender.nickname}'s ${defender.ability} restored its HP! (+${heal} HP)`, { kind: 'heal', id: defender.instanceId, amount: heal });
+                  return;
+                }
+                if (visualMoveType === 'Water' && defender.ability === 'Storm Drain') {
+                  applyStatStages(defender, 'spAtk', 1);
+                  pushLog(`🌊 ${defender.nickname}'s Storm Drain absorbed the Water attack!`, { kind: 'ability', id: defender.instanceId });
+                  return;
+                }
+                if (visualMoveType === 'Electric' && defender.ability === 'Volt Absorb') {
+                  const heal = Math.max(1, Math.floor(defender.maxStats.hp / 4));
                   defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + heal);
                   pushLog(`⚡ ${defender.nickname}'s Volt Absorb restored its HP! (+${heal} HP)`, { kind: 'heal', id: defender.instanceId, amount: heal });
                   return;
                 }
-                if (move.type === 'Grass' && defender.ability === 'Sap Sipper') {
+                if (visualMoveType === 'Electric' && defender.ability === 'Lightning Rod') {
+                  applyStatStages(defender, 'spAtk', 1);
+                  pushLog(`⚡ ${defender.nickname}'s Lightning Rod absorbed the Electric attack!`, { kind: 'ability', id: defender.instanceId });
+                  return;
+                }
+                if (visualMoveType === 'Electric' && defender.ability === 'Motor Drive') {
+                  applyStatStages(defender, 'speed', 1);
+                  pushLog(`⚡ ${defender.nickname}'s Motor Drive boosted its Speed!`, { kind: 'ability', id: defender.instanceId });
+                  return;
+                }
+                if (visualMoveType === 'Grass' && defender.ability === 'Sap Sipper') {
                   defender.statStages.attack = Math.min(6, (defender.statStages.attack || 0) + 1);
                   pushLog(`🍃 ${defender.nickname}'s Sap Sipper boosted its Attack!`, { kind: 'stat', id: defender.instanceId, dir: 'up', stat: 'attack' });
                   return;
@@ -2123,7 +2562,8 @@ export const resolveTurnCore = (
                 return;
               }
               defender.timesHit = (defender.timesHit || 0) + 1;
-              const rawRes = calculateDamage(attacker, defender, move, format, false, attackerTeam, isDefAuroraActive, makeDefFieldFor(defender));
+              const targetDefField = makeDefFieldFor(defender, isAlly);
+              const rawRes = calculateBattleDamage(attacker, defender, move, format, false, attackerTeam, Boolean(targetDefField.auroraVeil), targetDefField);
               const res = piercingMult < 1
                 ? { ...rawRes, damage: rawRes.effectiveness > 0 ? Math.max(1, Math.floor(rawRes.damage * piercingMult)) : 0 }
                 : rawRes;
@@ -2221,8 +2661,8 @@ export const resolveTurnCore = (
                 pushLog(`🐉 ${defender.nickname}'s Berserk boosted its Sp. Atk!`, { kind: 'stat', id: defender.instanceId, dir: 'up', stat: 'spAtk' });
               }
 
-              // Toxic Debris: Scatters Toxic Spikes when hit by physical attack
-              if (defender.ability === 'Toxic Debris' && move.category === 'Physical' && res.damage > 0) {
+              // Toxic Debris: Scatters Toxic Spikes when hit by opposing physical attack
+              if (!isAlly && defender.ability === 'Toxic Debris' && move.category === 'Physical' && res.damage > 0) {
                 if (isMyAction) {
                   const cur = activeField.toxicSpikesTeam1 || 0;
                   if (cur < 2) {
@@ -2242,6 +2682,24 @@ export const resolveTurnCore = (
                 defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + Math.floor(defender.maxStats.hp / 4));
                 defender.itemConsumed = true;
                 pushLog(`🫐 ${defender.nickname} restored its health using its Sitrus Berry!`);
+              }
+
+              // Thaw frozen defender if hit by a Fire-type damaging move or Scald/thawing move
+              if (
+                defender.status === 'Freeze' &&
+                !defender.isFainted &&
+                defender.currentHp > 0 &&
+                res.damage > 0 &&
+                shouldThawOnHit(visualMoveType, move.id)
+              ) {
+                defender.status = undefined;
+                pushLog(`🔥 ${defender.nickname} was thawed out by ${move.name}!`, { kind: 'status', id: defender.instanceId });
+              }
+
+              // Psychic Noise: 2-turn Heal Block
+              if (move.id === 'psychic_noise' && res.damage > 0 && !defender.isFainted && defender.currentHp > 0) {
+                defender.healBlockTurns = 2;
+                pushLog(`🔇 ${defender.nickname} was prevented from healing by Psychic Noise!`);
               }
 
               applyMoveSecondaryEffects(move, attacker, defender, res.damage);
@@ -2332,6 +2790,7 @@ export const resolveTurnCore = (
                   const r = Math.random();
                   const spStatus: 'Sleep' | 'Paralysis' | 'Poison' = r < 0.34 ? 'Sleep' : r < 0.67 ? 'Paralysis' : 'Poison';
                   attacker.status = spStatus;
+                  if (spStatus === 'Sleep') attacker.sleepTurns = rollSleepTurns();
                   pushLog(`🍄 ${defender.nickname}'s Effect Spore afflicted ${attacker.nickname} with ${spStatus}!`, { kind: 'status', id: attacker.instanceId });
                 }
               }
@@ -2365,7 +2824,7 @@ export const resolveTurnCore = (
               }
 
               // Red Card: Force attacker to switch out on dealing damage
-              if (res.damage > 0 && !defender.isFainted && !attacker.isFainted && defender.item === 'red_card' && !defender.itemConsumed) {
+              if (!isAlly && res.damage > 0 && !defender.isFainted && !attacker.isFainted && defender.item === 'red_card' && !defender.itemConsumed) {
                 const atkBench = attackerTeam
                   .map((p, i) => ({ p, i }))
                   .filter(({ p, i }) => !attackerActiveIndices.includes(i) && !p.isFainted && p.currentHp > 0);
@@ -2552,26 +3011,59 @@ export const resolveTurnCore = (
               }
             }
 
-            // Type Absorption Abilities (Flash Fire, Water Absorb, Volt Absorb, Sap Sipper)
+            // Ground immunity: Levitate, Air Balloon, Earth Eater
+            if (visualMoveType === 'Ground') {
+              if (defender.ability === 'Levitate' && attacker.ability !== 'Mold Breaker') {
+                pushLog(`🎈 ${defender.nickname}'s Levitate made it immune to ${move.name}!`, { kind: 'ability', id: defender.instanceId });
+                return;
+              }
+              if (defender.item === 'air_balloon' && !defender.itemConsumed) {
+                pushLog(`🎈 ${defender.nickname}'s Air Balloon made it immune to ${move.name}!`);
+                return;
+              }
+              if (defender.ability === 'Earth Eater' && attacker.ability !== 'Mold Breaker') {
+                const heal = Math.max(1, Math.floor(defender.maxStats.hp / 4));
+                defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + heal);
+                pushLog(`🪨 ${defender.nickname}'s Earth Eater restored its HP! (+${heal} HP)`, { kind: 'heal', id: defender.instanceId, amount: heal });
+                return;
+              }
+            }
+
+            // Type Absorption Abilities (Flash Fire, Well-Baked Body, Water Absorb, Dry Skin, Storm Drain, Volt Absorb, Motor Drive, Sap Sipper)
             if (attacker.ability !== 'Mold Breaker') {
-              if (move.type === 'Fire' && defender.ability === 'Flash Fire') {
+              if (visualMoveType === 'Fire' && defender.ability === 'Flash Fire') {
                 defender.hasFlashFireActive = true;
                 pushLog(`🔥 ${defender.nickname}'s Flash Fire absorbed the Fire attack and boosted its Fire power!`, { kind: 'ability', id: defender.instanceId });
                 return;
               }
-              if (move.type === 'Water' && defender.ability === 'Water Absorb') {
-                const heal = Math.floor(defender.maxStats.hp / 4);
-                defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + heal);
-                pushLog(`💧 ${defender.nickname}'s Water Absorb restored its HP! (+${heal} HP)`, { kind: 'heal', id: defender.instanceId, amount: heal });
+              if (visualMoveType === 'Fire' && defender.ability === 'Well-Baked Body') {
+                applyStatStages(defender, 'defense', 2);
+                pushLog(`🍞 ${defender.nickname}'s Well-Baked Body absorbed the Fire attack!`, { kind: 'ability', id: defender.instanceId });
                 return;
               }
-              if (move.type === 'Electric' && defender.ability === 'Volt Absorb') {
-                const heal = Math.floor(defender.maxStats.hp / 4);
+              if (visualMoveType === 'Water' && (defender.ability === 'Water Absorb' || defender.ability === 'Dry Skin')) {
+                const heal = Math.max(1, Math.floor(defender.maxStats.hp / 4));
+                defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + heal);
+                pushLog(`💧 ${defender.nickname}'s ${defender.ability} restored its HP! (+${heal} HP)`, { kind: 'heal', id: defender.instanceId, amount: heal });
+                return;
+              }
+              if (visualMoveType === 'Water' && defender.ability === 'Storm Drain') {
+                applyStatStages(defender, 'spAtk', 1);
+                pushLog(`🌊 ${defender.nickname}'s Storm Drain absorbed the Water attack!`, { kind: 'ability', id: defender.instanceId });
+                return;
+              }
+              if (visualMoveType === 'Electric' && defender.ability === 'Volt Absorb') {
+                const heal = Math.max(1, Math.floor(defender.maxStats.hp / 4));
                 defender.currentHp = Math.min(defender.maxStats.hp, defender.currentHp + heal);
                 pushLog(`⚡ ${defender.nickname}'s Volt Absorb restored its HP! (+${heal} HP)`, { kind: 'heal', id: defender.instanceId, amount: heal });
                 return;
               }
-              if (move.type === 'Grass' && defender.ability === 'Sap Sipper') {
+              if (visualMoveType === 'Electric' && defender.ability === 'Motor Drive') {
+                applyStatStages(defender, 'speed', 1);
+                pushLog(`⚡ ${defender.nickname}'s Motor Drive boosted its Speed!`, { kind: 'ability', id: defender.instanceId });
+                return;
+              }
+              if (visualMoveType === 'Grass' && defender.ability === 'Sap Sipper') {
                 defender.statStages.attack = Math.min(6, (defender.statStages.attack || 0) + 1);
                 pushLog(`🍃 ${defender.nickname}'s Sap Sipper boosted its Attack!`, { kind: 'stat', id: defender.instanceId, dir: 'up', stat: 'attack' });
                 return;
@@ -2621,7 +3113,7 @@ export const resolveTurnCore = (
               }
 
               defender.timesHit = (defender.timesHit || 0) + 1;
-              const rawRes = calculateDamage(attacker, defender, currentMove, format, false, attackerTeam, isDefAuroraActive, makeDefFieldFor(defender));
+              const rawRes = calculateBattleDamage(attacker, defender, currentMove, format, false, attackerTeam, isDefAuroraActive, makeDefFieldFor(defender));
               const res = piercingMultSingle < 1
                 ? { ...rawRes, damage: rawRes.effectiveness > 0 ? Math.max(1, Math.floor(rawRes.damage * piercingMultSingle)) : 0 }
                 : rawRes;
@@ -2769,6 +3261,24 @@ export const resolveTurnCore = (
             }
 
             if (hitsLanded > 0) {
+              // Thaw frozen defender if hit by a Fire-type damaging move or Scald/thawing move
+              if (
+                defender.status === 'Freeze' &&
+                !defender.isFainted &&
+                defender.currentHp > 0 &&
+                totalDamageDealt > 0 &&
+                shouldThawOnHit(visualMoveType, move.id)
+              ) {
+                defender.status = undefined;
+                pushLog(`🔥 ${defender.nickname} was thawed out by ${move.name}!`, { kind: 'status', id: defender.instanceId });
+              }
+
+              // Psychic Noise: 2-turn Heal Block
+              if (move.id === 'psychic_noise' && totalDamageDealt > 0 && !defender.isFainted && defender.currentHp > 0) {
+                defender.healBlockTurns = 2;
+                pushLog(`🔇 ${defender.nickname} was prevented from healing by Psychic Noise!`);
+              }
+
               applyMoveSecondaryEffects(move, attacker, defender, totalDamageDealt);
 
               // Scale Shot stat buffs/drops
@@ -2850,6 +3360,7 @@ export const resolveTurnCore = (
                   const knocked = defender.item;
                   defender.item = 'none';
                   defender.itemConsumed = true;
+                  defender.lockedMoveId = undefined;
                   pushLog(`💥 ${attacker.nickname} knocked off ${defender.nickname}'s ${knocked}!`);
                 }
               }
@@ -2894,6 +3405,7 @@ export const resolveTurnCore = (
                 const r = Math.random();
                 const eff: 'Poison' | 'Paralysis' | 'Sleep' = r < 0.4 ? 'Poison' : r < 0.7 ? 'Paralysis' : 'Sleep';
                 defender.status = eff;
+                if (eff === 'Sleep') defender.sleepTurns = rollSleepTurns();
                 pushLog(`✨ Dire Claw afflicted ${defender.nickname} with ${eff}!`, { kind: 'status', id: defender.instanceId });
               }
 
@@ -2971,6 +3483,7 @@ export const resolveTurnCore = (
                   const r = Math.random();
                   const spStatus: 'Sleep' | 'Paralysis' | 'Poison' = r < 0.34 ? 'Sleep' : r < 0.67 ? 'Paralysis' : 'Poison';
                   attacker.status = spStatus;
+                  if (spStatus === 'Sleep') attacker.sleepTurns = rollSleepTurns();
                   pushLog(`🍄 ${defender.nickname}'s Effect Spore afflicted ${attacker.nickname} with ${spStatus}!`, { kind: 'status', id: attacker.instanceId });
                 }
               }
@@ -3085,8 +3598,18 @@ export const resolveTurnCore = (
       }
     };
 
-    const pendingActionIndices = allActions.map((_, idx) => idx);
     while (pendingActionIndices.length > 0) {
+      let nextIdx: number;
+      if (afterYouNextActionIdx !== null) {
+        const forcedPos = pendingActionIndices.indexOf(afterYouNextActionIdx);
+        afterYouNextActionIdx = null;
+        if (forcedPos !== -1) {
+          nextIdx = pendingActionIndices.splice(forcedPos, 1)[0];
+          executeQueuedAction(allActions[nextIdx], nextIdx);
+          continue;
+        }
+      }
+
       pendingActionIndices.sort((idxA, idxB) => {
         const a = allActions[idxA];
         const b = allActions[idxB];
@@ -3110,7 +3633,7 @@ export const resolveTurnCore = (
         return b.randomTiebreaker - a.randomTiebreaker;
       });
 
-      const nextIdx = pendingActionIndices.shift()!;
+      nextIdx = pendingActionIndices.shift()!;
       executeQueuedAction(allActions[nextIdx], nextIdx);
     }
 
@@ -3271,6 +3794,33 @@ export const resolveTurnCore = (
           if (pkmn.encoreTurns === 0) {
             pkmn.encoreMoveId = undefined;
             pushLog(`👏 ${pkmn.nickname}'s encore ended!`);
+          }
+        }
+
+        // Decrement Heal Block
+        if (pkmn.healBlockTurns && pkmn.healBlockTurns > 0) {
+          pkmn.healBlockTurns -= 1;
+          if (pkmn.healBlockTurns === 0) {
+            pkmn.healBlockTurns = undefined;
+          }
+        }
+
+        // Yawn drowsiness countdown: triggers Sleep when yawnTurns reaches 0
+        if (pkmn.yawnTurns && pkmn.yawnTurns > 0 && !pkmn.isFainted && pkmn.currentHp > 0) {
+          pkmn.yawnTurns -= 1;
+          if (pkmn.yawnTurns <= 0) {
+            pkmn.yawnTurns = undefined;
+            const isHostMon = nextMyTeam.some((m) => m.instanceId === pkmn.instanceId);
+            const sideTeam = isHostMon ? nextMyTeam : nextOppTeam;
+            const sideActive = isHostMon ? hostActiveSlots : guestActiveSlots;
+            const sleepBlock = getSleepBlockReason(pkmn, sideTeam, sideActive);
+            if (sleepBlock) {
+              pushLog(sleepBlock);
+            } else {
+              pkmn.status = 'Sleep';
+              pkmn.sleepTurns = rollSleepTurns();
+              pushLog(`😴 ${pkmn.nickname} fell asleep from drowsiness!`, { kind: 'status', id: pkmn.instanceId });
+            }
           }
         }
       }

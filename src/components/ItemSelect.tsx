@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { HELD_ITEMS } from '../data/items';
+import { HELD_ITEMS, isItemLockedInRegMC, type HeldItem } from '../data/items';
 import { Search, ChevronDown, Lock } from 'lucide-react';
 
 interface ItemSelectProps {
@@ -23,15 +23,16 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const selectedItem = HELD_ITEMS.find((item) => item.id === value) || {
+  const selectedItem: HeldItem = HELD_ITEMS.find((item) => item.id === value) || {
     id: value || 'none',
-    name: value ? value.replace(/_/g, ' ') : 'None'
+    name: value ? value.replace(/_/g, ' ') : 'None',
+    description: ''
   };
+  const selectedIsLocked = Boolean(selectedItem.lockedInRegMC);
 
-  const filteredItems = [
-    { id: 'none', name: 'None (No Item)' },
-    ...HELD_ITEMS
-  ].filter((item) => item.name.toLowerCase().includes(searchQuery.toLowerCase()));
+  const filteredItems = HELD_ITEMS.filter((item) =>
+    item.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -50,6 +51,7 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
   }, [isOpen]);
 
   const handleSelect = (itemId: string) => {
+    if (isItemLockedInRegMC(itemId)) return;
     onChange(itemId);
     setIsOpen(false);
     setSearchQuery('');
@@ -63,6 +65,7 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
+          gap: '0.4rem',
           cursor: 'pointer',
           padding: '0.58rem 0.9rem',
           minHeight: '38px',
@@ -73,17 +76,42 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
           setIsOpen(!isOpen);
         }}
       >
-        <span
-          style={{
-            fontSize: '0.82rem',
-            fontWeight: 600,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap'
-          }}
-        >
-          {selectedItem.name}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flex: 1 }}>
+          <span
+            style={{
+              fontSize: '0.82rem',
+              fontWeight: 600,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              color: selectedIsLocked ? '#fca5a5' : undefined
+            }}
+          >
+            {selectedItem.name}
+          </span>
+          {selectedIsLocked && (
+            <span
+              title={selectedItem.lockReason || 'Locked out in Regulation Set M-C'}
+              style={{
+                fontSize: '0.6rem',
+                fontWeight: 700,
+                letterSpacing: '0.02em',
+                color: '#fbbf24',
+                backgroundColor: 'rgba(239, 68, 68, 0.16)',
+                border: '1px solid rgba(245, 158, 11, 0.45)',
+                borderRadius: '999px',
+                padding: '0.08rem 0.35rem',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.2rem',
+                flexShrink: 0,
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <Lock size={9} /> LOCKED
+            </span>
+          )}
+        </div>
         <ChevronDown size={15} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
       </div>
 
@@ -94,7 +122,7 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
             position: 'absolute',
             top: '100%',
             left: 0,
-            width: '260px',
+            width: '280px',
             zIndex: 9999,
             marginTop: '0.25rem',
             padding: '0.5rem',
@@ -141,28 +169,42 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
             {filteredItems.length > 0 ? (
               filteredItems.map((item) => {
                 const isCurrent = item.id === value;
-                const heldBy = enforceItemClause && item.id !== 'none' && !isCurrent ? takenItemMap[item.id] : null;
-                const isDisabled = Boolean(heldBy);
+                const isLockedRegMC = Boolean(item.lockedInRegMC);
+                const heldBy = enforceItemClause && item.id !== 'none' && !isCurrent && !isLockedRegMC
+                  ? takenItemMap[item.id]
+                  : null;
+                const isDisabled = isLockedRegMC || Boolean(heldBy);
+                const tooltip = isLockedRegMC
+                  ? item.lockReason || 'Locked out in Regulation Set M-C'
+                  : heldBy
+                    ? `Item Clause: Already held by ${heldBy}`
+                    : item.description;
 
                 return (
                   <div
                     key={item.id}
+                    aria-disabled={isDisabled}
                     onClick={() => {
                       if (!isDisabled) handleSelect(item.id);
                     }}
-                    title={isDisabled ? `Item Clause: Already held by ${heldBy}` : ''}
+                    title={tooltip}
                     style={{
                       padding: '0.4rem 0.5rem',
                       fontSize: '0.75rem',
                       fontWeight: 600,
                       borderRadius: 'var(--radius-sm)',
                       cursor: isDisabled ? 'not-allowed' : 'pointer',
-                      backgroundColor: isCurrent ? 'var(--primary)' : 'transparent',
-                      color: isDisabled ? 'rgba(255,255,255,0.3)' : isCurrent ? '#fff' : 'var(--text)',
-                      opacity: isDisabled ? 0.6 : 1,
+                      backgroundColor: isLockedRegMC
+                        ? 'rgba(239, 68, 68, 0.06)'
+                        : isCurrent
+                          ? 'var(--primary)'
+                          : 'transparent',
+                      color: isDisabled ? 'rgba(255,255,255,0.4)' : isCurrent ? '#fff' : 'var(--text)',
+                      opacity: isDisabled ? 0.72 : 1,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      gap: '0.4rem',
                       transition: 'background 0.2s'
                     }}
                     onMouseOver={(e) => {
@@ -172,8 +214,36 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
                       if (!isCurrent && !isDisabled) e.currentTarget.style.backgroundColor = 'transparent';
                     }}
                   >
-                    <span>{item.name}</span>
-                    {heldBy && (
+                    <span
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {item.id === 'none' ? 'None (No Item)' : item.name}
+                    </span>
+                    {isLockedRegMC ? (
+                      <span
+                        style={{
+                          fontSize: '0.6rem',
+                          fontWeight: 700,
+                          letterSpacing: '0.02em',
+                          color: '#fbbf24',
+                          backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                          border: '1px solid rgba(245, 158, 11, 0.42)',
+                          borderRadius: '999px',
+                          padding: '0.1rem 0.4rem',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.2rem',
+                          flexShrink: 0,
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        <Lock size={10} /> LOCKED · REG M-C
+                      </span>
+                    ) : heldBy ? (
                       <span
                         style={{
                           fontSize: '0.65rem',
@@ -181,12 +251,13 @@ export const ItemSelect: React.FC<ItemSelectProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           gap: '0.2rem',
-                          marginLeft: '0.5rem'
+                          marginLeft: '0.5rem',
+                          flexShrink: 0
                         }}
                       >
                         <Lock size={10} /> Held by {heldBy}
                       </span>
-                    )}
+                    ) : null}
                   </div>
                 );
               })
