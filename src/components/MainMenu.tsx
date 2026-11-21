@@ -7,6 +7,15 @@ import { TYPE_COLORS } from '../data/typeColors';
 import { getSpriteUrls } from '../battle/types';
 import { MultiplayerIcon, CpuBattleIcon, TeambuilderIcon } from '../app/icons';
 import { useAppStore } from '../app/store';
+import { playSfx } from '../audio/sfx';
+import {
+  GLIDE_EASE,
+  GLIDE_TRANSITION,
+  INSTANT_TRANSITION,
+  SNAP_SPRING,
+  STAGE_CONTAINER,
+  STAGE_ITEM,
+} from '../motion/presets';
 
 interface Props {
   onMultiplayer: () => void;
@@ -20,47 +29,21 @@ interface Props {
   activeTeamName?: string;
 }
 
-const EASE_OUT_EXPO = [0.22, 1, 0.36, 1] as const;
-
-const screenContainer = {
-  hidden: {},
-  show: {
-    transition: { staggerChildren: 0.06, delayChildren: 0.02 },
-  },
-};
-
 const headerVariants = {
-  hidden: { opacity: 0, y: -14 },
+  hidden: { opacity: 0, y: -12 },
   show: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.42, ease: EASE_OUT_EXPO },
-  },
-};
-
-const bentoGridVariants = {
-  hidden: {},
-  show: {
-    transition: { staggerChildren: 0.055, delayChildren: 0.05 },
-  },
-};
-
-const tileVariants = {
-  hidden: { opacity: 0, y: 18, scale: 0.985 },
-  show: {
-    opacity: 1,
-    y: 0,
-    scale: 1,
-    transition: { type: 'spring' as const, stiffness: 310, damping: 28, mass: 0.85 },
+    transition: { duration: 0.34, ease: GLIDE_EASE },
   },
 };
 
 const dockVariants = {
-  hidden: { opacity: 0, y: 20 },
+  hidden: { opacity: 0, y: 16 },
   show: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.44, delay: 0.14, ease: EASE_OUT_EXPO },
+    transition: { ...GLIDE_TRANSITION, delay: 0.12 },
   },
 };
 
@@ -84,27 +67,32 @@ const MenuTile: React.FC<TileProps> = ({ id, cls, title, sub, tag, mascot, icon,
     e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
   };
 
+  const handleActivate = () => {
+    playSfx('select');
+    onClick();
+  };
+
   return (
     <motion.div
-      variants={reduced ? undefined : tileVariants}
+      variants={reduced ? undefined : STAGE_ITEM}
       id={id}
       role="button"
       tabIndex={0}
       className={`menu-tile ${cls}`}
-      onClick={onClick}
+      onClick={handleActivate}
       onPointerMove={handlePointerMove}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onClick();
+          handleActivate();
         }
       }}
       whileHover={reduced ? undefined : { y: -6, scale: 1.008 }}
       whileTap={reduced ? undefined : { scale: 0.985, y: -2 }}
-      transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.8 }}
+      transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
     >
-      <div className="tile-spotlight" aria-hidden />
-      <div className="tile-glow" aria-hidden />
+      <div className="tile-spotlight" aria-hidden="true" />
+      <div className="tile-glow" aria-hidden="true" />
       <div className="tile-top">
         <div className="tile-icon">{icon}</div>
         <span className="tile-tag">{tag}</span>
@@ -119,7 +107,7 @@ const MenuTile: React.FC<TileProps> = ({ id, cls, title, sub, tag, mascot, icon,
         <h2>{title}</h2>
         <p>{sub}</p>
       </div>
-      <span className="tile-go" aria-hidden>
+      <span className="tile-go" aria-hidden="true">
         <ChevronRight size={20} strokeWidth={2.5} />
       </span>
     </motion.div>
@@ -141,13 +129,30 @@ export const MainMenu: React.FC<Props> = ({
   const storeReduced = useAppStore((s) => s.settings.reducedMotion);
   const reduced = Boolean(osReduced || storeReduced);
 
+  const aceSpecies = activeTeam[0]
+    ? POKEMON_ROSTER.find((s) => s.id === activeTeam[0].speciesId)
+    : undefined;
+  const aceGlowColor = TYPE_COLORS[aceSpecies?.types[0] || ''] || '#38bdf8';
+
+  const handleSlotClick = () => {
+    playSfx('select');
+    if (onTraining) {
+      onTraining();
+    } else {
+      onTeambuilder();
+    }
+  };
+
   return (
     <motion.div
       className="menu-screen"
-      variants={reduced ? undefined : screenContainer}
+      style={{ ['--ace-glow' as string]: aceGlowColor }}
+      variants={reduced ? undefined : STAGE_CONTAINER}
       initial={reduced ? false : 'hidden'}
       animate="show"
     >
+      <div className="menu-ambient-glow" aria-hidden="true" />
+
       <motion.header variants={reduced ? undefined : headerVariants} className="menu-header-modern">
         <div className="menu-season-pill">
           <Shield size={13} />
@@ -157,7 +162,7 @@ export const MainMenu: React.FC<Props> = ({
         <p className="menu-tagline">Competitive VGC &amp; Singles Battle Client · Level 50 Standardized</p>
       </motion.header>
 
-      <motion.div variants={reduced ? undefined : bentoGridVariants} className="menu-bento-grid">
+      <motion.div variants={reduced ? undefined : STAGE_CONTAINER} className="menu-bento-grid">
         <MenuTile
           id="tile-cpu"
           cls="t-cpu"
@@ -215,29 +220,37 @@ export const MainMenu: React.FC<Props> = ({
             {Array.from({ length: 6 }).map((_, i) => {
               const mon = activeTeam[i];
               if (!mon) {
-                return <div key={`empty-${i}`} className="squad-dock-slot empty" />;
+                return <div key={`empty-${i}`} className="squad-dock-slot empty" aria-hidden="true" />;
               }
               const spec = POKEMON_ROSTER.find((s) => s.id === mon.speciesId);
               const tColor = TYPE_COLORS[spec?.types[0] || 'Normal'] || '#6366f1';
+              const displayName = mon.nickname || spec?.name || mon.speciesId;
               return (
-                <motion.div
+                <motion.button
                   key={mon.id}
-                  className="squad-dock-slot"
-                  title={`${mon.nickname || spec?.name} (${mon.ability})`}
+                  type="button"
+                  className="squad-dock-slot interactive"
+                  title={`${displayName} (${mon.ability}) — Click to Train SP`}
+                  aria-label={`Train ${displayName}`}
                   style={{ ['--tc' as string]: tColor }}
+                  onClick={handleSlotClick}
                   whileHover={reduced ? undefined : { y: -5, scale: 1.1 }}
-                  whileTap={reduced ? undefined : { scale: 0.95 }}
-                  transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+                  whileTap={reduced ? undefined : { scale: 0.94 }}
+                  transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
                 >
                   <img
                     src={getSpriteUrls(mon.speciesId).icon}
-                    alt={mon.nickname}
+                    alt={displayName}
                     draggable={false}
                     onError={(e) => {
                       if (spec?.spriteUrl) (e.currentTarget as HTMLImageElement).src = spec.spriteUrl;
                     }}
                   />
-                </motion.div>
+                  <span className="squad-slot-tip" aria-hidden="true">
+                    <strong>{displayName}</strong>
+                    <small>{mon.ability} · Train SP →</small>
+                  </span>
+                </motion.button>
               );
             })}
           </div>
@@ -248,10 +261,13 @@ export const MainMenu: React.FC<Props> = ({
             <motion.button
               type="button"
               className="squad-dock-btn ghost"
-              onClick={onTraining}
+              onClick={() => {
+                playSfx('select');
+                onTraining();
+              }}
               whileHover={reduced ? undefined : { y: -2 }}
               whileTap={reduced ? undefined : { scale: 0.96, y: 0 }}
-              transition={{ type: 'spring', stiffness: 480, damping: 28 }}
+              transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
             >
               <Dumbbell size={14} /> Train SP
             </motion.button>
@@ -259,10 +275,13 @@ export const MainMenu: React.FC<Props> = ({
           <motion.button
             type="button"
             className="squad-dock-btn ghost"
-            onClick={onTeambuilder}
+            onClick={() => {
+              playSfx('select');
+              onTeambuilder();
+            }}
             whileHover={reduced ? undefined : { y: -2 }}
             whileTap={reduced ? undefined : { scale: 0.96, y: 0 }}
-            transition={{ type: 'spring', stiffness: 480, damping: 28 }}
+            transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
           >
             <Wrench size={14} /> Edit Squad
           </motion.button>
@@ -270,10 +289,13 @@ export const MainMenu: React.FC<Props> = ({
             <motion.button
               type="button"
               className="squad-dock-btn primary"
-              onClick={onQuickBattle}
+              onClick={() => {
+                playSfx('select');
+                onQuickBattle();
+              }}
               whileHover={reduced ? undefined : { y: -2, scale: 1.02 }}
               whileTap={reduced ? undefined : { scale: 0.96, y: 0 }}
-              transition={{ type: 'spring', stiffness: 480, damping: 26 }}
+              transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
             >
               <Play size={14} fill="currentColor" />
               <span>Quick Doubles</span>

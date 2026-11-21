@@ -1,6 +1,12 @@
 /* ============================================================
-   Battle View â€” bright SV/Champions-style arena + HUD
+   Battle View — bright SV/Champions-style arena + HUD
    ============================================================ */
+@property --bv-mega-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
 .bv-root {
   --accent: #c6ff3d;
   --sky-top: #5fb6ff;
@@ -1133,7 +1139,7 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   transform: translateY(-2px);
 }
 
-/* Strict HP Bar Thresholds: Green: 50-100%, Yellow: 15-49%, Red: 0-14% + White Damage Trail */
+/* Strict HP Bar Thresholds: Green: 50-100%, Yellow: 15-49%, Red: 0-14% + 2-Stage Broadcast Damage Trail */
 .bv-hp {
   position: relative;
   height: 11px;
@@ -1146,10 +1152,16 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
 .bv-hp.small { width: 120px; height: 10px; }
 .bv-hp-trail {
   position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.85);
-  transition: width 1.15s cubic-bezier(.2,.8,.2,1) 0.26s;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.96), rgba(253, 224, 71, 0.92));
+  box-shadow: 0 0 8px rgba(253, 224, 71, 0.5);
+  transition: width 0.52s cubic-bezier(0.22, 1, 0.36, 1) 0.24s;
+  will-change: width;
 }
-.bv-hp-fill { position: relative; z-index: 1; height: 100%; border-radius: 999px; transition: width 0.55s cubic-bezier(.2,.8,.2,1), background 0.4s; }
+.bv-hp-fill {
+  position: relative; z-index: 1; height: 100%; border-radius: 999px;
+  transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1), background 0.32s ease;
+  will-change: width;
+}
 .bv-hp-fill.ok { background: linear-gradient(90deg, #22c55e, #4ade80); box-shadow: 0 0 10px rgba(74,222,128,0.5); }
 .bv-hp-fill.mid { background: linear-gradient(90deg, #eab308, #fde047); box-shadow: 0 0 10px rgba(253,224,71,0.5); }
 .bv-hp-fill.low { background: linear-gradient(90deg, #dc2626, #f87171); box-shadow: 0 0 12px rgba(248,113,113,0.7); animation: bv-low-alert 0.8s ease-in-out infinite alternate; }
@@ -1159,19 +1171,32 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
 }
 .bv-hp-row { display: flex; align-items: center; gap: 10px; }
 .bv-hp-row .bv-hp { flex: 1; }
-.bv-hp-pct { font-weight: 900; font-size: 17px; font-style: italic; min-width: 48px; text-align: right; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.8); }
+.bv-hp-pct {
+  font-weight: 900; font-size: 17px; font-style: italic; min-width: 48px; text-align: right;
+  color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+  font-variant-numeric: tabular-nums;
+}
 .bv-hp-pct small { font-size: 12px; opacity: 0.8; }
 .bv-plate-bottom-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
-.bv-hp-num { text-align: right; font-style: italic; font-weight: 900; font-size: 16px; line-height: 1; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.8); }
+.bv-hp-num {
+  margin-left: auto;
+  text-align: right; font-style: italic; font-weight: 900; font-size: 16px; line-height: 1;
+  color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+  font-variant-numeric: tabular-nums;
+}
 .bv-hp-num span { font-size: 12px; opacity: 0.72; font-weight: 700; }
 
 /* Inline Stat-Stage Chips on Plates */
 .bv-plate-stages { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.bv-plate-stages:empty { display: none; }
 .bv-stage-chip {
-  padding: 1.5px 6px; border-radius: 5px; font-size: 10px; font-weight: 900; letter-spacing: 0.03em;
+  display: inline-flex; align-items: center; line-height: 1.15;
+  padding: 2px 6.5px; border-radius: 6px; font-size: 10px; font-weight: 900; letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(2, 6, 23, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
-.bv-stage-chip.up { background: rgba(249, 115, 22, 0.25); border: 1px solid rgba(251, 146, 60, 0.65); color: #fed7aa; }
-.bv-stage-chip.down { background: rgba(56, 189, 248, 0.22); border: 1px solid rgba(125, 211, 252, 0.6); color: #bae6fd; }
+.bv-stage-chip.up { background: rgba(249, 115, 22, 0.28); border: 1px solid rgba(251, 146, 60, 0.72); color: #ffedd5; }
+.bv-stage-chip.down { background: rgba(56, 189, 248, 0.24); border: 1px solid rgba(125, 211, 252, 0.68); color: #e0f2fe; }
 
 /* Direct Click-on-Sprite Targeting in Doubles */
 .bv-mon.targetable { pointer-events: auto; cursor: crosshair; }
@@ -1190,16 +1215,35 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   width: 19px; height: 19px; border-radius: 5px; display: grid; place-items: center;
   background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.22);
   font-size: 10px; font-weight: 900; color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
 }
 .bv-eff-pill {
-  padding: 2px 6px; border-radius: 5px; font-size: 9px; font-weight: 900; letter-spacing: 0.06em;
+  display: inline-flex; align-items: center; line-height: 1.15; white-space: nowrap;
+  padding: 2.5px 7px; border-radius: 6px; font-size: 9.5px; font-weight: 900; letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgba(2, 6, 23, 0.65);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 6px rgba(2, 6, 23, 0.35);
 }
-.bv-eff-pill.super { background: rgba(34, 197, 94, 0.26); border: 1px solid rgba(74, 222, 128, 0.65); color: #86efac; }
-.bv-eff-pill.resist { background: rgba(148, 163, 184, 0.22); border: 1px solid rgba(148, 163, 184, 0.45); color: #cbd5e1; }
-.bv-eff-pill.immune { background: rgba(244, 63, 94, 0.24); border: 1px solid rgba(251, 113, 133, 0.6); color: #fda4af; }
+.bv-eff-pill.super {
+  background: linear-gradient(135deg, rgba(22, 163, 74, 0.42), rgba(34, 197, 94, 0.28));
+  border: 1px solid rgba(134, 239, 172, 0.82);
+  color: #dcfce7;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 10px rgba(74, 222, 128, 0.32);
+}
+.bv-eff-pill.resist {
+  background: linear-gradient(135deg, rgba(100, 116, 139, 0.34), rgba(71, 85, 105, 0.28));
+  border: 1px solid rgba(148, 163, 184, 0.62);
+  color: #e2e8f0;
+}
+.bv-eff-pill.immune {
+  background: linear-gradient(135deg, rgba(225, 29, 72, 0.42), rgba(159, 18, 57, 0.32));
+  border: 1px solid rgba(253, 164, 175, 0.8);
+  color: #ffe4e6;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 10px rgba(244, 63, 94, 0.32);
+}
 .bv-target-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
-.bv-turn-tag { color: #38bdf8; font-weight: 900; letter-spacing: 0.12em; }
+.bv-turn-tag { color: #38bdf8; font-weight: 900; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
 .bv-timer-sep { opacity: 0.45; }
 
 /* Opponent HUD (top right) */
@@ -1209,9 +1253,10 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
 
 .bv-timer {
   display: flex; align-items: center; gap: 8px; font-weight: 800; letter-spacing: 0.08em; font-size: 12px; color: #c7d2fe;
-  background: rgba(14, 16, 38, 0.75); border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; padding: 4px 14px; backdrop-filter: blur(8px);
+  background: rgba(14, 16, 38, 0.78); border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; padding: 4px 14px; backdrop-filter: blur(8px);
+  font-variant-numeric: tabular-nums;
 }
-.bv-timer b { font-size: 18px; color: #fff; font-style: italic; }
+.bv-timer b { font-size: 18px; color: #fff; font-style: italic; font-variant-numeric: tabular-nums; min-width: 30px; text-align: right; }
 .bv-timer.urgent-pulse {
   color: #f87171; border-color: #ef4444; background: rgba(239, 68, 68, 0.2);
   animation: bv-timer-red-pulse 0.8s ease-in-out infinite alternate;
@@ -1231,6 +1276,7 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%); z-index: 4; pointer-events: none;
   font-weight: 900; font-style: italic; font-size: clamp(56px, 9vh, 88px); color: #ff3b3b; opacity: 0.45;
   text-shadow: 0 0 32px rgba(255,40,40,0.8); animation: bv-tick 1s ease-out;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Battle Info panel ---------- */
@@ -1275,15 +1321,14 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   right: 20px;
   bottom: 20px;
   z-index: 50;
-  animation: bv-cmd-in 0.1s ease-out;
 }
-@keyframes bv-cmd-in { from { opacity: 0.4; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 .bv-main-panel {
   display: flex;
   flex-direction: column;
   gap: 10px;
   align-items: flex-end;
+  will-change: transform, opacity;
 }
 
 .bv-cmd-top-row {
@@ -1292,29 +1337,129 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   gap: 8px;
 }
 
+/* Armed Mega Evolution Orb Toggle */
 .bv-mega-badge {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
+  gap: 8px;
+  padding: 6px 15px 6px 8px;
   border-radius: 999px;
   cursor: pointer;
-  background: rgba(14, 16, 38, 0.75);
+  background: rgba(14, 16, 38, 0.82);
   border: 1.5px solid rgba(255, 255, 255, 0.25);
   color: #c7d2fe;
   font: 800 12px/1 var(--font-display, sans-serif);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  backdrop-filter: blur(8px);
-  transition: all 0.2s;
+  backdrop-filter: blur(10px);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, color 0.2s ease, box-shadow 0.25s ease, background 0.25s ease;
+}
+.bv-mega-badge:hover {
+  transform: translateY(-1px);
+  border-color: rgba(125, 211, 252, 0.65);
+  color: #ffffff;
+}
+.bv-mega-badge:active {
+  transform: scale(0.97);
+}
+.bv-mega-orb {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.24), rgba(15, 23, 42, 0.88) 72%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  flex-shrink: 0;
+}
+.bv-mega-orb-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  background: conic-gradient(from 0deg, #38bdf8, #818cf8, #e879f9, #f43f5e, #facc15, #34d399, #38bdf8);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  transition: opacity 0.22s ease;
+}
+.bv-mega-icon {
+  position: relative;
+  z-index: 1;
+  font-size: 13px;
+  line-height: 1;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), filter 0.22s ease;
 }
 .bv-mega-badge.on {
-  background: linear-gradient(135deg, rgba(6, 182, 212, 0.35), rgba(168, 85, 247, 0.35));
-  border-color: #38bdf8;
+  border-color: transparent;
+  background: linear-gradient(135deg, rgba(10, 20, 52, 0.94), rgba(44, 16, 82, 0.94));
   color: #fff;
-  box-shadow: 0 0 20px rgba(56, 189, 248, 0.6);
+  box-shadow:
+    0 0 18px rgba(56, 189, 248, 0.6),
+    0 0 34px rgba(168, 85, 247, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  animation: bv-mega-orb-glow 1.8s ease-in-out infinite alternate;
 }
-.bv-mega-icon { font-size: 14px; }
+.bv-mega-badge.on::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  padding: 2px;
+  background: conic-gradient(
+    from var(--bv-mega-angle),
+    #38bdf8,
+    #818cf8,
+    #e879f9,
+    #f43f5e,
+    #facc15,
+    #34d399,
+    #38bdf8
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: bv-mega-angle-spin 2.2s linear infinite;
+}
+.bv-mega-badge.on .bv-mega-orb {
+  border-color: transparent;
+  background: radial-gradient(circle, rgba(232, 121, 249, 0.55) 0%, rgba(56, 189, 248, 0.35) 55%, rgba(15, 23, 42, 0.9) 100%);
+  box-shadow: 0 0 12px rgba(232, 121, 249, 0.75), 0 0 18px rgba(56, 189, 248, 0.65);
+}
+.bv-mega-badge.on .bv-mega-orb-ring {
+  opacity: 1;
+  animation: bv-loading-spin 1.8s linear infinite;
+}
+.bv-mega-badge.on .bv-mega-icon {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.9)) drop-shadow(0 0 10px rgba(56, 189, 248, 0.9));
+  animation: bv-mega-dna-pulse 1.6s ease-in-out infinite alternate;
+}
+@keyframes bv-mega-angle-spin {
+  to { --bv-mega-angle: 360deg; }
+}
+@keyframes bv-mega-orb-glow {
+  0% {
+    box-shadow:
+      0 0 14px rgba(56, 189, 248, 0.52),
+      0 0 26px rgba(168, 85, 247, 0.38),
+      inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  }
+  100% {
+    box-shadow:
+      0 0 22px rgba(56, 189, 248, 0.85),
+      0 0 40px rgba(232, 121, 249, 0.65),
+      inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  }
+}
+@keyframes bv-mega-dna-pulse {
+  0% { transform: scale(0.95); }
+  100% { transform: scale(1.14); }
+}
 
 .bv-back-pill {
   display: inline-flex;
@@ -1330,9 +1475,9 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   letter-spacing: 0.08em;
   text-transform: uppercase;
   backdrop-filter: blur(8px);
-  transition: all 0.2s;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
 }
-.bv-back-pill:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+.bv-back-pill:hover { background: rgba(255, 255, 255, 0.15); border-color: rgba(255, 255, 255, 0.4); color: #fff; transform: translateY(-1px); }
 
 .bv-cmd-bar {
   display: flex;
@@ -1349,7 +1494,7 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   outline: none;
   border: 2px solid rgba(255, 255, 255, 0.28);
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.22s ease;
 }
 .bv-action-btn:hover {
   transform: translateY(-4px) scale(1.02);
@@ -1410,13 +1555,13 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   flex-direction: column;
   gap: 10px;
   width: clamp(380px, 42vw, 540px);
-  background: rgba(10, 14, 34, 0.88);
+  background: rgba(10, 14, 34, 0.9);
   border: 1.5px solid rgba(255, 255, 255, 0.22);
   border-radius: 24px;
   padding: 16px 18px;
-  backdrop-filter: blur(14px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
-  animation: bv-cmd-in 0.1s ease-out;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  will-change: transform, opacity;
 }
 .bv-moves-header {
   display: flex;
@@ -1444,9 +1589,9 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   font: 800 11px/1 var(--font-display, sans-serif);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  transition: all 0.2s;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
 }
-.bv-moves-close:hover { background: rgba(255, 255, 255, 0.2); color: #fff; }
+.bv-moves-close:hover { background: rgba(255, 255, 255, 0.2); border-color: rgba(255, 255, 255, 0.42); color: #fff; transform: translateY(-1px); }
 
 .bv-moves-grid {
   display: grid;
@@ -1456,19 +1601,24 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
 
 .bv-move-card {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   padding: 12px 14px;
   border-radius: 16px;
   cursor: pointer;
-  border: 2px solid rgba(255, 255, 255, 0.18);
-  background: linear-gradient(145deg, rgba(25, 28, 60, 0.9), rgba(14, 16, 38, 0.92));
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  background: linear-gradient(145deg, rgba(24, 28, 60, 0.92), rgba(12, 15, 36, 0.95));
   color: #fff;
   text-align: left;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease,
+    box-shadow 0.22s ease,
+    background 0.22s ease;
   overflow: hidden;
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .bv-move-card::before {
   content: '';
@@ -1478,12 +1628,32 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   bottom: 0;
   width: 5px;
   background: var(--tc, #888);
-  box-shadow: 0 0 10px var(--tc, #888);
+  box-shadow: 0 0 12px var(--tc, #888);
+  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+}
+.bv-move-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(circle at 14% 20%, color-mix(in srgb, var(--tc, #888) 28%, transparent), transparent 68%);
+  opacity: 0.35;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
 }
 .bv-move-card:hover:not(:disabled) {
-  transform: translateY(-2px);
-  border-color: var(--tc, #fff);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5), 0 0 16px color-mix(in srgb, var(--tc, #888) 45%, transparent);
+  transform: translateY(-3px) scale(1.012);
+  border-color: color-mix(in srgb, var(--tc, #fff) 86%, #ffffff);
+  box-shadow:
+    0 12px 26px rgba(0, 0, 0, 0.56),
+    0 0 22px color-mix(in srgb, var(--tc, #888) 52%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.bv-move-card:hover:not(:disabled)::after {
+  opacity: 0.92;
+}
+.bv-move-card:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
 }
 .bv-move-card:disabled, .bv-move-card.no-pp {
   opacity: 0.35;
@@ -1536,10 +1706,12 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   display: flex;
   gap: 8px;
   letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
 }
 .bv-move-card-pp {
   font-size: 12px;
   color: #fff;
+  font-variant-numeric: tabular-nums;
 }
 .bv-move-card-pp b {
   font-size: 14px;
@@ -1557,7 +1729,7 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   height: 100%;
   border-radius: 999px;
   background: var(--tc, #888);
-  transition: width 0.3s;
+  transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* ---------- Target Selection (Clean 2D Mini-Sprites, Matching Backgrounds, No White Boxes) ---------- */
@@ -1570,13 +1742,13 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   flex-direction: column;
   gap: 10px;
   width: clamp(340px, 32vw, 420px);
-  animation: bv-cmd-in 0.1s ease-out;
-  background: rgba(10, 11, 28, 0.88);
+  background: rgba(10, 11, 28, 0.9);
   border: 1.5px solid rgba(255, 255, 255, 0.18);
   border-radius: 20px;
   padding: 16px;
-  backdrop-filter: blur(14px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  will-change: transform, opacity;
 }
 .bv-targets-header {
   display: flex;
@@ -1651,6 +1823,7 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   gap: 8px;
 }
 .bv-target-hp-bar {
+  position: relative;
   flex: 1;
   height: 8px;
   background: rgba(0, 0, 0, 0.4);
@@ -1665,6 +1838,7 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   min-width: 45px;
   text-align: right;
   color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Floating Action Text Pop-Up (Compact & Brief) ---------- */
@@ -2172,5 +2346,59 @@ html.reduce-motion .bv-stat-fx .bv-stat-badge,
   30% { opacity: 1; }
   100% { opacity: 0; }
 }
+
+/* ============================================================
+   Reduced Motion Guards (In-App .reduce-motion & OS Pref)
+   ============================================================ */
+html.reduce-motion .bv-hp-trail,
+.reduce-motion .bv-hp-trail,
+html.reduce-motion .bv-hp-fill,
+.reduce-motion .bv-hp-fill {
+  transition-duration: 0.01ms !important;
+  transition-delay: 0ms !important;
+  animation: none !important;
+}
+html.reduce-motion .bv-mega-badge.on,
+.reduce-motion .bv-mega-badge.on,
+html.reduce-motion .bv-mega-badge.on::before,
+.reduce-motion .bv-mega-badge.on::before,
+html.reduce-motion .bv-mega-badge.on .bv-mega-orb-ring,
+.reduce-motion .bv-mega-badge.on .bv-mega-orb-ring,
+html.reduce-motion .bv-mega-badge.on .bv-mega-icon,
+.reduce-motion .bv-mega-badge.on .bv-mega-icon,
+html.reduce-motion .bv-target-reticle,
+.reduce-motion .bv-target-reticle,
+html.reduce-motion .bv-timer.urgent-pulse,
+.reduce-motion .bv-timer.urgent-pulse {
+  animation: none !important;
+}
+html.reduce-motion .bv-move-card:hover:not(:disabled),
+.reduce-motion .bv-move-card:hover:not(:disabled),
+html.reduce-motion .bv-action-btn:hover,
+.reduce-motion .bv-action-btn:hover {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bv-hp-trail,
+  .bv-hp-fill {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    animation: none !important;
+  }
+  .bv-mega-badge.on,
+  .bv-mega-badge.on::before,
+  .bv-mega-badge.on .bv-mega-orb-ring,
+  .bv-mega-badge.on .bv-mega-icon,
+  .bv-target-reticle,
+  .bv-timer.urgent-pulse {
+    animation: none !important;
+  }
+  .bv-move-card:hover:not(:disabled),
+  .bv-action-btn:hover {
+    transform: none;
+  }
+}
+
 
 

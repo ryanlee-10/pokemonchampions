@@ -1,10 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Clock, X } from 'lucide-react';
 import type { ActivePokemonState, BattleFieldConditions } from '../types/pokemon';
 import { HELD_ITEMS } from '../data/items';
 import { getSpriteUrls } from './types';
 import { TYPE_COLORS } from '../data/typeColors';
+import { useAppStore } from '../app/store';
 import '../styles/battle-info-modal.css';
+
+const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
 
 export interface BattleInfoModalProps {
   isOpen: boolean;
@@ -259,17 +264,19 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
     return list;
   }, [activeMon, fieldConditions, selectedSide, mySide]);
 
-  if (!isOpen || !activeMon) return null;
+  const storeReducedMotion = useAppStore((s) => s.settings.reducedMotion);
+  const systemReducedMotion = useReducedMotion();
+  const reducedMotion = storeReducedMotion || Boolean(systemReducedMotion);
 
   const selectedEffect = activeEffects.find(e => e.id === selectedEffectId) || activeEffects[0];
   const isPlayerSide = selectedSide === 'player';
-  const hpPct = Math.max(0, Math.round((activeMon.currentHp / activeMon.maxStats.hp) * 100));
+  const hpPct = activeMon ? Math.max(0, Math.round((activeMon.currentHp / activeMon.maxStats.hp) * 100)) : 0;
   const hpBand = hpPct > 50 ? 'ok' : hpPct > 20 ? 'mid' : 'low';
-  const types = activeMon.activeTypes || activeMon.species.types;
-  const urls = getSpriteUrls(activeMon.species.id, activeMon.isMegaEvolved ? activeMon.nickname : undefined);
-  const spriteSrc = urls.front;
-  const itemIcon = getItemIconUrl(activeMon.item);
-  const itemDisplayName = activeMon.item && activeMon.item !== 'none'
+  const types = activeMon ? (activeMon.activeTypes || activeMon.species.types) : [];
+  const urls = activeMon ? getSpriteUrls(activeMon.species.id, activeMon.isMegaEvolved ? activeMon.nickname : undefined) : null;
+  const spriteSrc = urls?.front ?? '';
+  const itemIcon = getItemIconUrl(activeMon?.item);
+  const itemDisplayName = activeMon?.item && activeMon.item !== 'none'
     ? (HELD_ITEMS.find((i) => i.id === activeMon.item)?.name || activeMon.item.replace(/_/g, ' '))
     : 'None';
 
@@ -278,250 +285,332 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
   const totalMins = Math.floor(estimatedSeconds / 60);
   const totalSecs = estimatedSeconds % 60;
   const formattedTotalTime = `${String(totalMins).padStart(2, '0')}:${String(totalSecs).padStart(2, '0')}`;
+  const tabContentKey = activeMon ? `${selectedSide}-${activeMon.instanceId}` : 'empty';
 
   return (
-    <div className="sv-status-overlay" onClick={onClose}>
-      {/* ---------------- Top Header ---------------- */}
-      <div className="sv-top-header" onClick={e => e.stopPropagation()}>
-        {/* Left: Exit/Back Chip */}
-        <button className="sv-exit-chip" onClick={onClose} title="Close (Esc / B)">
-          <span className="sv-exit-icon"><X size={12} /></span>
-          <span>Back</span>
-        </button>
+    <AnimatePresence>
+      {isOpen && activeMon && (
+        <motion.div
+          key="battle-info-overlay"
+          className="sv-status-overlay"
+          style={{ animation: 'none' }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: reducedMotion ? 0.01 : 0.18, ease: GLIDE_EASE }}
+          onClick={onClose}
+        >
+          {/* ---------------- Top Header ---------------- */}
+          <motion.div
+            className="sv-top-header"
+            initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Left: Exit/Back Chip */}
+            <button type="button" className="sv-exit-chip" onClick={onClose} title="Close (Esc / B)">
+              <span className="sv-exit-icon"><X size={12} /></span>
+              <span>Back</span>
+            </button>
 
-        {/* Center: L / R Pokémon Tabs */}
-        <div className="sv-center-tabs">
-          {/* Player Tab */}
-          <div className="sv-tab-team player">
-            <span className="sv-tab-btn-pill">L</span>
-            <div className="sv-tab-icons">
-              {mySlots.map((slot, idx) => {
-                const isSelected = selectedSide === 'player' && selectedSlotIndex === idx;
-                const iconUrl = getSpriteUrls(slot.mon.species.id, slot.mon.isMegaEvolved ? slot.mon.nickname : undefined).icon;
-                return (
-                  <button
-                    key={`tab-my-${slot.mon.instanceId}`}
-                    className={`sv-mon-tab-btn ${isSelected ? 'active' : ''}`}
-                    onClick={() => {
-                      setSelectedSide('player');
-                      setSelectedSlotIndex(idx);
-                    }}
-                    title={slot.mon.nickname}
-                  >
-                    <img src={iconUrl} alt={slot.mon.nickname} onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Opponent Tab */}
-          <div className="sv-tab-team opponent">
-            <div className="sv-tab-icons">
-              {oppSlots.map((slot, idx) => {
-                const isSelected = selectedSide === 'opponent' && selectedSlotIndex === idx;
-                const iconUrl = getSpriteUrls(slot.mon.species.id, slot.mon.isMegaEvolved ? slot.mon.nickname : undefined).icon;
-                return (
-                  <button
-                    key={`tab-opp-${slot.mon.instanceId}`}
-                    className={`sv-mon-tab-btn ${isSelected ? 'active' : ''}`}
-                    onClick={() => {
-                      setSelectedSide('opponent');
-                      setSelectedSlotIndex(idx);
-                    }}
-                    title={slot.mon.nickname}
-                  >
-                    <img src={iconUrl} alt={slot.mon.nickname} onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
-                  </button>
-                );
-              })}
-            </div>
-            <span className="sv-tab-btn-pill">R</span>
-          </div>
-        </div>
-
-        {/* Right: Move Timer Chip */}
-        <div className={`sv-move-time-chip ${timeLeft <= 10 ? 'urgent' : ''}`}>
-          <span>MOVE TIME</span>
-          <b>{timeLeft}</b>
-        </div>
-      </div>
-
-      {/* ---------------- Main Status Card ---------------- */}
-      <div
-        className={`sv-status-card ${isPlayerSide ? 'theme-player' : 'theme-opponent'}`}
-        onClick={e => e.stopPropagation()}
-      >
-        {/* Left Column: Pokémon Info & Stat Changes */}
-        <div className="sv-left-column">
-          {/* Pokémon Header */}
-          <div className="sv-mon-header">
-            {/* Sprite */}
-            <div className="sv-mon-sprite-box">
-              <img
-                src={spriteSrc}
-                alt={activeMon.nickname}
-                onError={e => {
-                  const fallback = activeMon.activeSpriteUrl || activeMon.species.spriteUrl;
-                  if (fallback && (e.currentTarget as HTMLImageElement).src !== fallback) {
-                    (e.currentTarget as HTMLImageElement).src = fallback;
-                  }
-                }}
-              />
-            </div>
-
-            {/* Details */}
-            <div className="sv-mon-info-details">
-              {/* Name */}
-              <div className="sv-name-row">
-                <span className="sv-mon-name">{activeMon.nickname}</span>
+            {/* Center: L / R Pokémon Tabs */}
+            <div className="sv-center-tabs">
+              {/* Player Tab */}
+              <div className="sv-tab-team player">
+                <span className="sv-tab-btn-pill">L</span>
+                <div className="sv-tab-icons">
+                  {mySlots.map((slot, idx) => {
+                    const isSelected = selectedSide === 'player' && safeSlotIndex === idx;
+                    const iconUrl = getSpriteUrls(slot.mon.species.id, slot.mon.isMegaEvolved ? slot.mon.nickname : undefined).icon;
+                    return (
+                      <button
+                        key={`tab-my-${slot.mon.instanceId}`}
+                        type="button"
+                        className={`sv-mon-tab-btn ${isSelected ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedSide('player');
+                          setSelectedSlotIndex(idx);
+                        }}
+                        title={slot.mon.nickname}
+                      >
+                        {isSelected && !reducedMotion && (
+                          <motion.span
+                            layoutId="sv-tab-active-ring"
+                            transition={SNAP_SPRING}
+                            aria-hidden="true"
+                            style={{
+                              position: 'absolute',
+                              inset: -2,
+                              borderRadius: 12,
+                              border: '2px solid #bbf705',
+                              boxShadow: '0 0 14px rgba(187, 247, 5, 0.7)',
+                              pointerEvents: 'none',
+                            }}
+                          />
+                        )}
+                        <img src={iconUrl} alt={slot.mon.nickname} onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* HP Bar */}
-              <div className="sv-hp-bar-row">
-                <div className="sv-hp-track">
-                  <div className={`sv-hp-fill ${hpBand}`} style={{ width: `${hpPct}%` }} />
+              {/* Opponent Tab */}
+              <div className="sv-tab-team opponent">
+                <div className="sv-tab-icons">
+                  {oppSlots.map((slot, idx) => {
+                    const isSelected = selectedSide === 'opponent' && safeSlotIndex === idx;
+                    const iconUrl = getSpriteUrls(slot.mon.species.id, slot.mon.isMegaEvolved ? slot.mon.nickname : undefined).icon;
+                    return (
+                      <button
+                        key={`tab-opp-${slot.mon.instanceId}`}
+                        type="button"
+                        className={`sv-mon-tab-btn ${isSelected ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedSide('opponent');
+                          setSelectedSlotIndex(idx);
+                        }}
+                        title={slot.mon.nickname}
+                      >
+                        {isSelected && !reducedMotion && (
+                          <motion.span
+                            layoutId="sv-tab-active-ring"
+                            transition={SNAP_SPRING}
+                            aria-hidden="true"
+                            style={{
+                              position: 'absolute',
+                              inset: -2,
+                              borderRadius: 12,
+                              border: '2px solid #bbf705',
+                              boxShadow: '0 0 14px rgba(187, 247, 5, 0.7)',
+                              pointerEvents: 'none',
+                            }}
+                          />
+                        )}
+                        <img src={iconUrl} alt={slot.mon.nickname} onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
+                      </button>
+                    );
+                  })}
                 </div>
-                {/* Player side shows exact HP, opponent shows percentage */}
-                <div className="sv-hp-text">
-                  {isPlayerSide ? (
-                    <span>{activeMon.currentHp}/{activeMon.maxStats.hp}</span>
-                  ) : (
-                    <span>{hpPct}%</span>
+                <span className="sv-tab-btn-pill">R</span>
+              </div>
+            </div>
+
+            {/* Right: Move Timer Chip */}
+            <div className={`sv-move-time-chip ${timeLeft <= 10 ? 'urgent' : ''}`} style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <span>MOVE TIME</span>
+              <b>{timeLeft}</b>
+            </div>
+          </motion.div>
+
+          {/* ---------------- Main Status Card ---------------- */}
+          <motion.div
+            className={`sv-status-card ${isPlayerSide ? 'theme-player' : 'theme-opponent'}`}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 8 }}
+            transition={reducedMotion ? { duration: 0.01 } : SNAP_SPRING}
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Left Column: Pokémon Info & Stat Changes */}
+            <motion.div
+              key={`left-${tabContentKey}`}
+              className="sv-left-column"
+              initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: reducedMotion ? 0.01 : 0.18, ease: GLIDE_EASE }}
+            >
+              {/* Pokémon Header */}
+              <div className="sv-mon-header">
+                {/* Sprite */}
+                <div className="sv-mon-sprite-box">
+                  <img
+                    src={spriteSrc}
+                    alt={activeMon.nickname}
+                    onError={e => {
+                      const fallback = activeMon.activeSpriteUrl || activeMon.species.spriteUrl;
+                      if (fallback && (e.currentTarget as HTMLImageElement).src !== fallback) {
+                        (e.currentTarget as HTMLImageElement).src = fallback;
+                      }
+                    }}
+                  />
+                </div>
+
+                {/* Details */}
+                <div className="sv-mon-info-details">
+                  {/* Name */}
+                  <div className="sv-name-row">
+                    <span className="sv-mon-name">{activeMon.nickname}</span>
+                  </div>
+
+                  {/* HP Bar */}
+                  <div className="sv-hp-bar-row">
+                    <div className="sv-hp-track">
+                      <div className={`sv-hp-fill ${hpBand}`} style={{ width: `${hpPct}%` }} />
+                    </div>
+                    {/* Player side shows exact HP, opponent shows percentage */}
+                    <div className="sv-hp-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {isPlayerSide ? (
+                        <span>{activeMon.currentHp}/{activeMon.maxStats.hp}</span>
+                      ) : (
+                        <span>{hpPct}%</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Types */}
+                  <div className="sv-types-row">
+                    {types.map(t => (
+                      <div key={t} className="sv-type-badge">
+                        <span className="sv-type-icon-disc" style={{ background: TYPE_COLORS[t] || '#666' }} />
+                        <span className="sv-type-label">{t.toUpperCase()}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Player Side Only: Ability & Item */}
+                  {isPlayerSide && (
+                    <>
+                      <div className="sv-meta-row">
+                        <span className="sv-meta-label">Ability</span>
+                        <span className="sv-meta-val">{activeMon.ability}</span>
+                      </div>
+                      <div className="sv-meta-row">
+                        {itemIcon && (
+                          <img
+                            className="sv-item-icon"
+                            src={itemIcon}
+                            alt=""
+                            onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                          />
+                        )}
+                        <span className="sv-meta-val">{itemDisplayName}</span>
+                      </div>
+                    </>
                   )}
                 </div>
               </div>
 
-              {/* Types */}
-              <div className="sv-types-row">
-                {types.map(t => (
-                  <div key={t} className="sv-type-badge">
-                    <span className="sv-type-icon-disc" style={{ background: TYPE_COLORS[t] || '#666' }} />
-                    <span className="sv-type-label">{t.toUpperCase()}</span>
-                  </div>
-                ))}
+              {/* Stat Changes Box */}
+              <div className="sv-stats-box">
+                {STAT_CONFIG.map(({ key, label }) => {
+                  if (key === 'divider') {
+                    return <div key="divider" className="sv-stat-divider" />;
+                  }
+
+                  const stageKey = key as keyof ActivePokemonState['statStages'];
+                  const stage = activeMon.statStages?.[stageKey] ?? 0;
+                  const absStage = Math.min(6, Math.abs(stage));
+                  const multText = getMultiplierText(key, stage);
+                  const multClass = stage > 0 ? 'up' : stage < 0 ? 'down' : 'neutral';
+
+                  return (
+                    <div key={key} className="sv-stat-row">
+                      <span className="sv-stat-name">{label}</span>
+                      {/* Exactly 6 pips */}
+                      <div className="sv-pips-container">
+                        {Array.from({ length: 6 }).map((_, idx) => {
+                          if (idx < absStage) {
+                            if (stage > 0) {
+                              // Orange upward triangle
+                              return <span key={idx} className="sv-pip sv-pip-up">▲</span>;
+                            } else {
+                              // Blue downward triangle
+                              return <span key={idx} className="sv-pip sv-pip-down">▼</span>;
+                            }
+                          }
+                          // Subtle neutral dot
+                          return <span key={idx} className="sv-pip sv-pip-dot">•</span>;
+                        })}
+                      </div>
+                      <span className={`sv-stat-mult ${multClass}`} style={{ fontVariantNumeric: 'tabular-nums' }}>{multText}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </motion.div>
+
+            {/* Right Column: Active Statuses & Effects */}
+            <motion.div
+              key={`right-${tabContentKey}`}
+              className="sv-right-column"
+              initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: reducedMotion ? 0.01 : 0.18, ease: GLIDE_EASE }}
+            >
+              {/* Header Row */}
+              <div className="sv-effects-header-row">
+                <span className="sv-effects-title-pill">Active Statuses &amp; Effects</span>
+                <div className="sv-total-time-box" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  <span>TOTAL TIME</span>
+                  <b>{formattedTotalTime}</b>
+                </div>
               </div>
 
-              {/* Player Side Only: Ability & Item */}
-              {isPlayerSide && (
-                <>
-                  <div className="sv-meta-row">
-                    <span className="sv-meta-label">Ability</span>
-                    <span className="sv-meta-val">{activeMon.ability}</span>
-                  </div>
-                  <div className="sv-meta-row">
-                    {itemIcon && (
-                      <img
-                        className="sv-item-icon"
-                        src={itemIcon}
-                        alt=""
-                        onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
-                      />
-                    )}
-                    <span className="sv-meta-val">{itemDisplayName}</span>
-                  </div>
-                </>
-              )}
+              {/* Effects List */}
+              <div className="sv-effects-list">
+                {activeEffects.length === 0 ? (
+                  <div className="sv-empty-effects-box">No active statuses or effects</div>
+                ) : (
+                  activeEffects.map(effect => {
+                    const isSelected = selectedEffect?.id === effect.id;
+                    return (
+                      <div
+                        key={effect.id}
+                        className="sv-effect-item-wrapper"
+                        onClick={() => setSelectedEffectId(effect.id)}
+                      >
+                        <span className={`sv-effect-indicator-arrow ${isSelected ? 'visible' : ''}`}>▶</span>
+                        <div className={`sv-effect-pill ${isSelected ? 'selected' : ''}`}>
+                          <span>{effect.name}</span>
+                          {effect.duration && <span className="sv-effect-turns" style={{ fontVariantNumeric: 'tabular-nums' }}>{effect.duration}</span>}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Selected Effect Description Box */}
+              <div className="sv-effect-description-box">
+                <motion.p
+                  key={selectedEffect?.id ?? 'none'}
+                  className="sv-effect-description-text"
+                  initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: reducedMotion ? 0.01 : 0.15, ease: GLIDE_EASE }}
+                >
+                  {selectedEffect ? selectedEffect.description : 'There are currently no active field conditions or status effects on this Pokémon.'}
+                </motion.p>
+              </div>
+            </motion.div>
+          </motion.div>
+
+          {/* ---------------- Bottom Bar ---------------- */}
+          <motion.div
+            className="sv-bottom-bar"
+            initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+            transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Match Clock on Left */}
+            <div className="sv-bottom-clock" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <Clock size={16} />
+              <span>{formattedTotalTime}</span>
             </div>
-          </div>
 
-          {/* Stat Changes Box */}
-          <div className="sv-stats-box">
-            {STAT_CONFIG.map(({ key, label }) => {
-              if (key === 'divider') {
-                return <div key="divider" className="sv-stat-divider" />;
-              }
-
-              const stageKey = key as keyof ActivePokemonState['statStages'];
-              const stage = activeMon.statStages?.[stageKey] ?? 0;
-              const absStage = Math.min(6, Math.abs(stage));
-              const multText = getMultiplierText(key, stage);
-              const multClass = stage > 0 ? 'up' : stage < 0 ? 'down' : 'neutral';
-
-              return (
-                <div key={key} className="sv-stat-row">
-                  <span className="sv-stat-name">{label}</span>
-                  {/* Exactly 6 pips */}
-                  <div className="sv-pips-container">
-                    {Array.from({ length: 6 }).map((_, idx) => {
-                      if (idx < absStage) {
-                        if (stage > 0) {
-                          // Orange upward triangle
-                          return <span key={idx} className="sv-pip sv-pip-up">▲</span>;
-                        } else {
-                          // Blue downward triangle
-                          return <span key={idx} className="sv-pip sv-pip-down">▼</span>;
-                        }
-                      }
-                      // Subtle neutral dot
-                      return <span key={idx} className="sv-pip sv-pip-dot">•</span>;
-                    })}
-                  </div>
-                  <span className={`sv-stat-mult ${multClass}`}>{multText}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Right Column: Active Statuses & Effects */}
-        <div className="sv-right-column">
-          {/* Header Row */}
-          <div className="sv-effects-header-row">
-            <span className="sv-effects-title-pill">Active Statuses & Effects</span>
-            <div className="sv-total-time-box">
-              <span>TOTAL TIME</span>
-              <b>{formattedTotalTime}</b>
-            </div>
-          </div>
-
-          {/* Effects List */}
-          <div className="sv-effects-list">
-            {activeEffects.length === 0 ? (
-              <div className="sv-empty-effects-box">No active statuses or effects</div>
-            ) : (
-              activeEffects.map(effect => {
-                const isSelected = selectedEffect?.id === effect.id;
-                return (
-                  <div
-                    key={effect.id}
-                    className="sv-effect-item-wrapper"
-                    onClick={() => setSelectedEffectId(effect.id)}
-                  >
-                    <span className={`sv-effect-indicator-arrow ${isSelected ? 'visible' : ''}`}>▶</span>
-                    <div className={`sv-effect-pill ${isSelected ? 'selected' : ''}`}>
-                      <span>{effect.name}</span>
-                      {effect.duration && <span className="sv-effect-turns">{effect.duration}</span>}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          {/* Selected Effect Description Box */}
-          <div className="sv-effect-description-box">
-            <p className="sv-effect-description-text">
-              {selectedEffect ? selectedEffect.description : 'There are currently no active field conditions or status effects on this Pokémon.'}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* ---------------- Bottom Bar ---------------- */}
-      <div className="sv-bottom-bar" onClick={e => e.stopPropagation()}>
-        {/* Match Clock on Left */}
-        <div className="sv-bottom-clock">
-          <Clock size={16} />
-          <span>{formattedTotalTime}</span>
-        </div>
-
-        {/* Back Button on Right */}
-        <button className="sv-back-btn" onClick={onClose} title="Back (B / Esc)">
-          <span className="sv-back-btn-pill">B</span>
-          <span>Back</span>
-        </button>
-      </div>
-    </div>
+            {/* Back Button on Right */}
+            <button type="button" className="sv-back-btn" onClick={onClose} title="Back (B / Esc)">
+              <span className="sv-back-btn-pill">B</span>
+              <span>Back</span>
+            </button>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

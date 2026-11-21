@@ -1,45 +1,43 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useAppStore } from '../app/store';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
+import { TYPE_COLORS } from '../data/typeColors';
 import { getSpriteUrls } from '../battle/types';
+import { playSfx } from '../audio/sfx';
+import {
+  GLIDE_EASE,
+  INSTANT_TRANSITION,
+  SNAP_SPRING,
+  STAGE_CONTAINER,
+  STAGE_ITEM,
+} from '../motion/presets';
 
 const AVATARS = ['⚡', '🔥', '💧', '🌿', '👑', '🌙', '❄️', '🐉'];
-const EASE_OUT_EXPO = [0.22, 1, 0.36, 1] as const;
 
-const listVariants = {
-  hidden: {},
-  show: {
-    transition: { staggerChildren: 0.045, delayChildren: 0.1 },
-  },
-};
-
-const rowVariants = {
-  hidden: { opacity: 0, x: -10 },
-  show: {
-    opacity: 1,
-    x: 0,
-    transition: { duration: 0.3, ease: EASE_OUT_EXPO },
-  },
-};
+const RING_RADIUS = 38;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export const ProfileScreen: React.FC = () => {
   const { profile, setProfileName, setAvatar } = useAppStore();
   const storeReduced = useAppStore((s) => s.settings.reducedMotion);
   const osReduced = useReducedMotion();
   const reduced = Boolean(osReduced || storeReduced);
+  const ringGradId = `winrate-${useId().replace(/:/g, '')}`;
 
   const total = profile.wins + profile.losses;
   const rate = total ? Math.round((profile.wins / total) * 100) : 0;
+  const targetOffset = RING_CIRCUMFERENCE * (1 - rate / 100);
   const top = Object.entries(profile.usage).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const maxUsage = top[0]?.[1] ?? 1;
 
   return (
     <div className="profile-screen">
       <motion.section
         className="profile-card"
-        initial={reduced ? false : { opacity: 0, y: 16 }}
+        initial={reduced ? false : { opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={reduced ? { duration: 0.01 } : { duration: 0.38, ease: EASE_OUT_EXPO }}
+        transition={reduced ? INSTANT_TRANSITION : { duration: 0.34, ease: GLIDE_EASE }}
       >
         <div className="profile-avatar">
           <AnimatePresence mode="wait" initial={false}>
@@ -48,23 +46,23 @@ export const ProfileScreen: React.FC = () => {
               initial={reduced ? false : { scale: 0.65, opacity: 0, rotate: -12 }}
               animate={{ scale: 1, opacity: 1, rotate: 0 }}
               exit={reduced ? undefined : { scale: 0.7, opacity: 0, rotate: 12 }}
-              transition={
-                reduced
-                  ? { duration: 0.01 }
-                  : { type: 'spring', stiffness: 460, damping: 24 }
-              }
+              transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
             >
               {profile.avatar}
             </motion.span>
           </AnimatePresence>
         </div>
+
         <div className="profile-id">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '0.14em', textTransform: 'uppercase', color: '#38bdf8' }}>
-              CHAMPS TRAINER PASSPORT · REG M-C
-            </span>
+          <div className="profile-passport-badge">
+            <span>CHAMPS TRAINER PASSPORT · REG M-C</span>
           </div>
-          <input value={profile.name} maxLength={16} onChange={(e) => setProfileName(e.target.value)} aria-label="Trainer name" />
+          <input
+            value={profile.name}
+            maxLength={16}
+            onChange={(e) => setProfileName(e.target.value)}
+            aria-label="Trainer name"
+          />
           <div className="avatar-pick" role="radiogroup" aria-label="Trainer avatar">
             {AVATARS.map((a) => {
               const isSelected = a === profile.avatar;
@@ -75,20 +73,19 @@ export const ProfileScreen: React.FC = () => {
                   role="radio"
                   aria-checked={isSelected}
                   className={isSelected ? 'active' : ''}
-                  onClick={() => setAvatar(a)}
+                  onClick={() => {
+                    playSfx('select');
+                    setAvatar(a);
+                  }}
                   whileHover={reduced ? undefined : { y: -3, scale: 1.12 }}
                   whileTap={reduced ? undefined : { scale: 0.88 }}
-                  transition={{ type: 'spring', stiffness: 500, damping: 24 }}
+                  transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
                 >
                   {isSelected && (
                     <motion.span
                       layoutId="avatar-active-pill"
                       className="avatar-pick-pill"
-                      transition={
-                        reduced
-                          ? { duration: 0.01 }
-                          : { type: 'spring', stiffness: 460, damping: 30 }
-                      }
+                      transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
                     />
                   )}
                   <span className="avatar-pick-emoji">{a}</span>
@@ -97,38 +94,108 @@ export const ProfileScreen: React.FC = () => {
             })}
           </div>
         </div>
+
         <div className="profile-stats">
-          <div><b>{profile.wins}</b><small>Wins</small></div>
-          <div><b>{profile.losses}</b><small>Losses</small></div>
-          <div><b>{rate}%</b><small>Win Rate</small></div>
+          <div className="profile-stat-nums">
+            <div className="profile-stat-cell">
+              <b className="tnum stat-wins">{profile.wins}</b>
+              <small>Wins</small>
+            </div>
+            <div className="profile-stat-cell">
+              <b className="tnum stat-losses">{profile.losses}</b>
+              <small>Losses</small>
+            </div>
+            <div className="profile-stat-cell">
+              <b className="tnum">{total}</b>
+              <small>Matches</small>
+            </div>
+          </div>
+
+          <div
+            className="winrate-ring"
+            role="img"
+            aria-label={`Win rate ${rate} percent`}
+          >
+            <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
+              <defs>
+                <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#38bdf8" />
+                  <stop offset="55%" stopColor="#818cf8" />
+                  <stop offset="100%" stopColor="#34d399" />
+                </linearGradient>
+              </defs>
+              <circle
+                className="winrate-ring-track"
+                cx="48"
+                cy="48"
+                r={RING_RADIUS}
+                fill="none"
+                strokeWidth="7"
+              />
+              <motion.circle
+                className="winrate-ring-fill"
+                cx="48"
+                cy="48"
+                r={RING_RADIUS}
+                fill="none"
+                stroke={`url(#${ringGradId})`}
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeDasharray={RING_CIRCUMFERENCE}
+                transform="rotate(-90 48 48)"
+                initial={
+                  reduced
+                    ? { strokeDashoffset: targetOffset }
+                    : { strokeDashoffset: RING_CIRCUMFERENCE }
+                }
+                animate={{ strokeDashoffset: targetOffset }}
+                transition={
+                  reduced
+                    ? INSTANT_TRANSITION
+                    : { type: 'spring', stiffness: 120, damping: 22, mass: 0.9 }
+                }
+              />
+            </svg>
+            <div className="winrate-ring-label">
+              <strong className="tnum">{rate}%</strong>
+              <small>Win Rate</small>
+            </div>
+          </div>
         </div>
       </motion.section>
 
       <div className="profile-cols">
         <motion.section
           className="profile-panel"
-          initial={reduced ? false : { opacity: 0, y: 18 }}
+          initial={reduced ? false : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={reduced ? { duration: 0.01 } : { duration: 0.38, delay: 0.06, ease: EASE_OUT_EXPO }}
+          transition={reduced ? INSTANT_TRANSITION : { duration: 0.34, delay: 0.06, ease: GLIDE_EASE }}
         >
-          <h3>Most Deployed Pokémon</h3>
+          <div className="profile-panel-head">
+            <h3>Most Deployed Pokémon</h3>
+            {top.length > 0 && <span className="profile-panel-meta tnum">Top {top.length}</span>}
+          </div>
           {top.length === 0 && <p className="muted">Complete a match to track Pokémon usage.</p>}
           {top.length > 0 && (
             <motion.div
               className="profile-row-list"
-              variants={reduced ? undefined : listVariants}
+              variants={reduced ? undefined : STAGE_CONTAINER}
               initial={reduced ? false : 'hidden'}
               animate="show"
             >
               {top.map(([id, n], idx) => {
                 const sp = POKEMON_ROSTER.find((s) => s.id === id);
+                const typeColor = TYPE_COLORS[sp?.types[0] || 'Normal'] || '#38bdf8';
+                const usageRatio = Math.max(0.08, n / maxUsage);
                 return (
                   <motion.div
                     key={id}
                     className="usage-row"
-                    variants={reduced ? undefined : rowVariants}
+                    variants={reduced ? undefined : STAGE_ITEM}
+                    whileHover={reduced ? undefined : { x: 4 }}
+                    transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
                   >
-                    <span className="usage-rank">#{idx + 1}</span>
+                    <span className="usage-rank tnum">#{idx + 1}</span>
                     <img
                       src={getSpriteUrls(id).front}
                       onError={(e) => {
@@ -139,26 +206,54 @@ export const ProfileScreen: React.FC = () => {
                       alt=""
                       draggable={false}
                     />
-                    <span className="usage-name">{sp?.name ?? id}</span>
-                    <b>{n} {n === 1 ? 'match' : 'matches'}</b>
+                    <div className="usage-info">
+                      <div className="usage-top">
+                        <span className="usage-name">{sp?.name ?? id}</span>
+                        <b className="tnum">{n} {n === 1 ? 'match' : 'matches'}</b>
+                      </div>
+                      <div className="usage-bar-track" aria-hidden="true">
+                        <motion.div
+                          className="usage-bar-fill"
+                          style={{
+                            ['--tc' as string]: typeColor,
+                            transformOrigin: '0% 50%',
+                          }}
+                          initial={reduced ? false : { scaleX: 0 }}
+                          animate={{ scaleX: usageRatio }}
+                          transition={
+                            reduced
+                              ? INSTANT_TRANSITION
+                              : { duration: 0.45, delay: 0.1 + idx * 0.045, ease: GLIDE_EASE }
+                          }
+                        />
+                      </div>
+                    </div>
                   </motion.div>
                 );
               })}
             </motion.div>
           )}
         </motion.section>
+
         <motion.section
           className="profile-panel"
-          initial={reduced ? false : { opacity: 0, y: 18 }}
+          initial={reduced ? false : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={reduced ? { duration: 0.01 } : { duration: 0.38, delay: 0.12, ease: EASE_OUT_EXPO }}
+          transition={reduced ? INSTANT_TRANSITION : { duration: 0.34, delay: 0.12, ease: GLIDE_EASE }}
         >
-          <h3>Recent Battle Log</h3>
+          <div className="profile-panel-head">
+            <h3>Recent Battle Log</h3>
+            {profile.history.length > 0 && (
+              <span className="profile-panel-meta tnum">
+                Last {Math.min(profile.history.length, 8)}
+              </span>
+            )}
+          </div>
           {profile.history.length === 0 && <p className="muted">No matches recorded yet.</p>}
           {profile.history.length > 0 && (
             <motion.div
               className="profile-row-list"
-              variants={reduced ? undefined : listVariants}
+              variants={reduced ? undefined : STAGE_CONTAINER}
               initial={reduced ? false : 'hidden'}
               animate="show"
             >
@@ -166,11 +261,13 @@ export const ProfileScreen: React.FC = () => {
                 <motion.div
                   key={m.id}
                   className={`hist-row ${m.result}`}
-                  variants={reduced ? undefined : rowVariants}
+                  variants={reduced ? undefined : STAGE_ITEM}
+                  whileHover={reduced ? undefined : { x: 4 }}
+                  transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
                 >
-                  <b>{m.result}</b>
-                  <span>{m.mode} · {m.format}</span>
-                  <small>{m.turns} {m.turns === 1 ? 'turn' : 'turns'}</small>
+                  <span className="hist-badge">{m.result}</span>
+                  <span className="hist-meta">{m.mode} · {m.format}</span>
+                  <small className="tnum">{m.turns} {m.turns === 1 ? 'turn' : 'turns'}</small>
                 </motion.div>
               ))}
             </motion.div>

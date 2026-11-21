@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
-import type { CustomPokemon, StatBlock, StatName } from '../types/pokemon';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import type { CustomPokemon, Move, StatBlock, StatName } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { NATURES } from '../data/natures';
 import { MOVES_DATABASE } from '../data/moves';
+import { TYPE_COLORS } from '../data/typeColors';
 import { calculateAllStats } from '../engine/statCalc';
+import { useAppStore } from '../app/store';
 import { ItemSelect } from './ItemSelect';
-import { Dumbbell, Check, Sparkles, Search, ArrowUp, ArrowDown, RotateCcw, Zap } from 'lucide-react';
+import { Dumbbell, Check, Sparkles, Search, ArrowUp, ArrowDown, RotateCcw, Zap, LayoutGrid, X } from 'lucide-react';
 
 interface TrainingScreenProps {
   pokemonList: CustomPokemon[];
@@ -50,6 +53,30 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
   const [saveToast, setSaveToast] = useState<boolean>(false);
   const [rosterSearchQuery, setRosterSearchQuery] = useState<string>('');
   const [moveSearchQuery, setMoveSearchQuery] = useState<string>('');
+  const [movePickerSlot, setMovePickerSlot] = useState<number | null>(null);
+  const [pickerSearch, setPickerSearch] = useState<string>('');
+  const [pickerTypeFilter, setPickerTypeFilter] = useState<string>('ALL');
+  const [pickerCategoryFilter, setPickerCategoryFilter] = useState<'ALL' | 'Physical' | 'Special' | 'Status'>('ALL');
+  const toastTimerRef = useRef<number | null>(null);
+
+  const prefersReducedMotion = useReducedMotion();
+  const settingReducedMotion = useAppStore((s) => s.settings.reducedMotion);
+  const reducedMotion = Boolean(prefersReducedMotion || settingReducedMotion);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (movePickerSlot === null) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMovePickerSlot(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [movePickerSlot]);
 
   if (initialPokemonId !== prevInitialPokemonId) {
     setPrevInitialPokemonId(initialPokemonId);
@@ -64,13 +91,57 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
   const species = activePkmn ? POKEMON_ROSTER.find((s) => s.id === activePkmn.speciesId) : null;
   const calculatedStats = activePkmn && species ? calculateAllStats(activePkmn, species) : null;
 
+  const pickerLegalMoves = useMemo<Move[]>(() => {
+    if (!species) return [];
+    const seen = new Set<string>();
+    const moves: Move[] = [];
+    for (const mId of species.learnset) {
+      if (seen.has(mId)) continue;
+      const moveObj = MOVES_DATABASE[mId];
+      if (moveObj) {
+        seen.add(mId);
+        moves.push(moveObj);
+      }
+    }
+    return moves;
+  }, [species]);
+
+  const pickerAvailableTypes = useMemo<string[]>(() => {
+    const types = new Set<string>();
+    pickerLegalMoves.forEach((m) => types.add(m.type));
+    return Array.from(types).sort();
+  }, [pickerLegalMoves]);
+
+  const filteredPickerMoves = useMemo<Move[]>(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    return pickerLegalMoves.filter((m) => {
+      if (pickerTypeFilter !== 'ALL' && m.type !== pickerTypeFilter) return false;
+      if (pickerCategoryFilter !== 'ALL' && m.category !== pickerCategoryFilter) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.type.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q)
+      );
+    });
+  }, [pickerLegalMoves, pickerSearch, pickerTypeFilter, pickerCategoryFilter]);
+
+  const openMovePicker = (slotIdx: number) => {
+    setMovePickerSlot(slotIdx);
+    setPickerSearch('');
+    setPickerTypeFilter('ALL');
+    setPickerCategoryFilter('ALL');
+  };
+
   const totalEvs = activePkmn
     ? Object.values(activePkmn.evs).reduce((a, b) => a + b, 0)
     : 0;
 
   const triggerToast = () => {
     setSaveToast(true);
-    setTimeout(() => setSaveToast(false), 2000);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setSaveToast(false), 2000);
   };
 
   const handleEvChange = (stat: StatName, value: number) => {
@@ -90,7 +161,7 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
     triggerToast();
   };
 
-  const handleFieldChange = (field: keyof CustomPokemon, value: any) => {
+  const handleFieldChange = <K extends keyof CustomPokemon>(field: K, value: CustomPokemon[K]) => {
     if (!activePkmn) return;
     const updated = { ...activePkmn, [field]: value };
     onUpdatePokemon(updated);
@@ -150,11 +221,20 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
           <h2 style={{ fontSize: '1.35rem', fontWeight: 900, margin: 0, letterSpacing: '0.01em' }}>Stat Point (SP) & Moveset Lab</h2>
           <span style={{ fontSize: '0.75rem', color: 'var(--z-muted, #94a3b8)', fontWeight: 600 }}>1 SP = +1 Stat at Level 50 (Max 32 per stat · 66 Total)</span>
         </div>
-        {saveToast && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#34d399', backgroundColor: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', padding: '0.35rem 0.85rem', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 700 }}>
-            <Check size={14} /> Saved!
-          </div>
-        )}
+        <AnimatePresence>
+          {saveToast && (
+            <motion.div
+              key="training-save-toast"
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.95 }}
+              transition={reducedMotion ? { duration: 0.01 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#34d399', backgroundColor: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', padding: '0.35rem 0.85rem', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 700 }}
+            >
+              <Check size={14} /> Saved!
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 3fr', gap: '1.5rem', alignItems: 'start' }}>
@@ -325,6 +405,7 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
                 {[0, 1, 2, 3].map((mIdx) => {
                   const currentMoveId = activePkmn.moves[mIdx] || '';
                   const moveData = MOVES_DATABASE[currentMoveId];
+                  const moveTypeColor = moveData ? TYPE_COLORS[moveData.type] || '#94a3b8' : '#64748b';
                   const q = moveSearchQuery.trim().toLowerCase();
                   const filteredLearnset = q
                     ? species.learnset.filter((mId) => {
@@ -339,14 +420,89 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
                       })
                     : species.learnset;
                   return (
-                    <div key={mIdx} style={{ backgroundColor: 'rgba(0,0,0,0.4)', padding: '1rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-glass)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                        <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Move Slot {mIdx + 1}</label>
-                        {moveData && (
-                          <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#94a3b8' }}>
-                            {moveData.type} · {moveData.category === 'Physical' ? 'Phys' : moveData.category === 'Special' ? 'Spec' : 'Status'} · {moveData.power ? `${moveData.power} BP` : '—'} · {moveData.maxPp} PP
+                    <div
+                      key={mIdx}
+                      style={{
+                        backgroundColor: 'rgba(0,0,0,0.4)',
+                        padding: '1rem',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--border-glass)',
+                        borderLeft: `3px solid ${moveTypeColor}`,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          marginBottom: '0.55rem',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openMovePicker(mIdx)}
+                          title={`Open visual move picker for Move Slot ${mIdx + 1}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            background: 'transparent',
+                            border: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
+                            Move Slot {mIdx + 1}
                           </span>
-                        )}
+                          {moveData && (
+                            <span
+                              style={{
+                                fontSize: '0.64rem',
+                                fontWeight: 800,
+                                padding: '1px 7px',
+                                borderRadius: '999px',
+                                background: `${moveTypeColor}26`,
+                                border: `1px solid ${moveTypeColor}80`,
+                                color: '#f8fafc',
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.04em',
+                              }}
+                            >
+                              {moveData.type}
+                            </span>
+                          )}
+                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                          {moveData && (
+                            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>
+                              {moveData.category === 'Physical' ? 'Phys' : moveData.category === 'Special' ? 'Spec' : 'Status'} · {moveData.power ? `${moveData.power} BP` : '—'} · {moveData.maxPp} PP
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openMovePicker(mIdx)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '3px 8px',
+                              borderRadius: '7px',
+                              fontSize: '0.68rem',
+                              fontWeight: 800,
+                              background: 'rgba(56, 189, 248, 0.14)',
+                              border: '1px solid rgba(56, 189, 248, 0.36)',
+                              color: '#38bdf8',
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <LayoutGrid size={11} /> Browse
+                          </button>
+                        </div>
                       </div>
                       <select
                         value={currentMoveId}
@@ -388,6 +544,7 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
                   borderRadius: '999px', 
                   fontSize: '0.75rem', 
                   fontWeight: 800,
+                  fontVariantNumeric: 'tabular-nums',
                   backgroundColor: totalEvs > 66 ? 'rgba(244, 63, 94, 0.2)' : 'rgba(56, 189, 248, 0.15)',
                   color: totalEvs > 66 ? '#fb7185' : '#38bdf8',
                   border: `1px solid ${totalEvs > 66 ? 'rgba(244, 63, 94, 0.45)' : 'rgba(56, 189, 248, 0.4)'}`
@@ -463,7 +620,7 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
                           {isPlus && <span title="Boosted by Nature"><ArrowUp size={14} color="#f43f5e" /></span>}
                           {isMinus && <span title="Reduced by Nature"><ArrowDown size={14} color="#3b82f6" /></span>}
                         </span>
-                        <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>{baseVal}</span>
+                        <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>{baseVal}</span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
                           <input
                             type="range"
@@ -473,7 +630,7 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
                             value={evVal}
                             onChange={(e) => handleEvChange(statKey, parseInt(e.target.value))}
                             className="ev-range-slider"
-                            style={{ flex: 1, ['--fill-pct' as any]: `${(evVal / 32) * 100}%` }}
+                            style={{ flex: 1, ['--fill-pct' as string]: `${(evVal / 32) * 100}%` }}
                           />
                           <input
                             type="number"
@@ -483,14 +640,23 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
                             value={evVal}
                             onChange={(e) => handleEvChange(statKey, parseInt(e.target.value) || 0)}
                             className="input-base"
-                            style={{ width: '60px', textAlign: 'center', padding: '0.25rem' }}
+                            style={{ width: '60px', textAlign: 'center', padding: '0.25rem', fontVariantNumeric: 'tabular-nums' }}
                           />
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.6rem' }}>
-                          <div style={{ flex: 1, height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '999px', overflow: 'hidden' }}>
-                            <div style={{ width: `${barPct}%`, height: '100%', background: barColor, borderRadius: '999px', transition: 'width 0.2s ease' }} />
+                          <div style={{ flex: 1, height: '7px', background: 'rgba(255,255,255,0.08)', borderRadius: '999px', overflow: 'hidden' }}>
+                            <motion.div
+                              initial={false}
+                              animate={{ width: `${barPct}%`, backgroundColor: barColor }}
+                              transition={
+                                reducedMotion
+                                  ? { duration: 0.01 }
+                                  : { type: 'spring', stiffness: 320, damping: 28, mass: 0.7 }
+                              }
+                              style={{ height: '100%', borderRadius: '999px' }}
+                            />
                           </div>
-                          <span style={{ minWidth: '34px', textAlign: 'right', fontSize: '1.05rem', fontWeight: 800, color: isPlus ? '#fda4af' : isMinus ? '#93c5fd' : 'var(--primary)' }}>
+                          <span style={{ minWidth: '36px', textAlign: 'right', fontSize: '1.05rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: isPlus ? '#fda4af' : isMinus ? '#93c5fd' : 'var(--primary)' }}>
                             {finalVal}
                           </span>
                         </div>
@@ -507,6 +673,259 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
           </div>
         )}
       </div>
+
+      {/* Visual Move Picker Modal */}
+      <AnimatePresence>
+        {movePickerSlot !== null && activePkmn && species && (
+          <motion.div
+            key="training-move-picker-modal"
+            className="modal-overlay"
+            style={{ animation: 'none' }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0.01 : 0.18 }}
+            onClick={() => setMovePickerSlot(null)}
+          >
+            <motion.div
+              className="modal-content"
+              style={{ animation: 'none', width: 'min(100%, 920px)' }}
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
+              transition={
+                reducedMotion
+                  ? { duration: 0.01 }
+                  : { type: 'spring', stiffness: 420, damping: 32, mass: 0.85 }
+              }
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <img src={species.spriteUrl} alt={species.name} style={{ width: '44px', height: '44px', objectFit: 'contain' }} />
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#f8fafc' }}>
+                        Visual Move Picker — Slot {movePickerSlot + 1}
+                      </h3>
+                      <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
+                        {activePkmn.nickname || species.name} · {pickerLegalMoves.length} Regulation M-C Legal Moves (click any move to equip)
+                      </p>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ position: 'relative' }}>
+                      <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                      <input
+                        type="text"
+                        value={pickerSearch}
+                        onChange={(e) => setPickerSearch(e.target.value)}
+                        placeholder="Search moves, type, effect..."
+                        className="input-base"
+                        style={{ paddingLeft: '30px', fontSize: '0.8rem', width: '230px' }}
+                        autoFocus
+                      />
+                    </div>
+                    <button type="button" className="btn-ghost" onClick={() => setMovePickerSlot(null)} aria-label="Close move picker">
+                      <X size={20} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Category & Type Filter Pills */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                    <span style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.06em', marginRight: '4px' }}>
+                      Category:
+                    </span>
+                    {(['ALL', 'Physical', 'Special', 'Status'] as const).map((cat) => {
+                      const active = pickerCategoryFilter === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setPickerCategoryFilter(cat)}
+                          style={{
+                            padding: '3px 10px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            background: active ? 'rgba(99, 102, 241, 0.25)' : 'rgba(255,255,255,0.05)',
+                            border: `1px solid ${active ? '#818cf8' : 'rgba(255,255,255,0.12)'}`,
+                            color: active ? '#e0e7ff' : '#94a3b8',
+                          }}
+                        >
+                          {cat === 'ALL' ? 'All Categories' : cat === 'Physical' ? 'Phys' : cat === 'Special' ? 'Spec' : 'Status'}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', alignItems: 'center' }}>
+                    <span style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.06em', marginRight: '4px' }}>
+                      Type:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPickerTypeFilter('ALL')}
+                      style={{
+                        padding: '3px 9px',
+                        borderRadius: '999px',
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        background: pickerTypeFilter === 'ALL' ? 'rgba(56, 189, 248, 0.24)' : 'rgba(255,255,255,0.05)',
+                        border: `1px solid ${pickerTypeFilter === 'ALL' ? '#38bdf8' : 'rgba(255,255,255,0.12)'}`,
+                        color: pickerTypeFilter === 'ALL' ? '#e0f2fe' : '#94a3b8',
+                      }}
+                    >
+                      All ({pickerLegalMoves.length})
+                    </button>
+                    {pickerAvailableTypes.map((typeName) => {
+                      const active = pickerTypeFilter === typeName;
+                      const typeHex = TYPE_COLORS[typeName] || '#94a3b8';
+                      return (
+                        <button
+                          key={typeName}
+                          type="button"
+                          onClick={() => setPickerTypeFilter(typeName)}
+                          style={{
+                            padding: '3px 9px',
+                            borderRadius: '999px',
+                            fontSize: '10.5px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            background: active ? `${typeHex}3b` : 'rgba(255,255,255,0.04)',
+                            border: `1px solid ${active ? typeHex : `${typeHex}55`}`,
+                            color: active ? '#ffffff' : '#cbd5e1',
+                          }}
+                        >
+                          {typeName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="modal-body" style={{ padding: '16px 22px' }}>
+                {filteredPickerMoves.length > 0 ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '10px' }}>
+                    {filteredPickerMoves.map((move) => {
+                      const typeHex = TYPE_COLORS[move.type] || '#94a3b8';
+                      const equippedSlot = activePkmn.moves.findIndex((m) => m === move.id);
+                      const isCurrentSlot = equippedSlot === movePickerSlot;
+                      const isOtherSlot = equippedSlot !== -1 && equippedSlot !== movePickerSlot;
+                      const catLabel = move.category === 'Physical' ? 'Phys' : move.category === 'Special' ? 'Spec' : 'Status';
+                      const catStyle =
+                        move.category === 'Physical'
+                          ? { bg: 'rgba(249, 115, 22, 0.16)', border: 'rgba(249, 115, 22, 0.4)', color: '#fdba74' }
+                          : move.category === 'Special'
+                            ? { bg: 'rgba(56, 189, 248, 0.16)', border: 'rgba(56, 189, 248, 0.4)', color: '#7dd3fc' }
+                            : { bg: 'rgba(148, 163, 184, 0.16)', border: 'rgba(148, 163, 184, 0.35)', color: '#cbd5e1' };
+
+                      return (
+                        <button
+                          key={move.id}
+                          type="button"
+                          onClick={() => {
+                            handleMoveChange(movePickerSlot, move.id);
+                            setMovePickerSlot(null);
+                          }}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'stretch',
+                            gap: '7px',
+                            padding: '11px 12px',
+                            borderRadius: '12px',
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                            background: isCurrentSlot
+                              ? 'rgba(16, 185, 129, 0.12)'
+                              : 'rgba(15, 23, 42, 0.72)',
+                            border: `1px solid ${isCurrentSlot ? 'rgba(16, 185, 129, 0.55)' : 'rgba(255,255,255,0.1)'}`,
+                            borderLeft: `3.5px solid ${typeHex}`,
+                            transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#f8fafc' }}>{move.name}</span>
+                            {isCurrentSlot && (
+                              <span style={{ fontSize: '9.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.2)', border: '1px solid rgba(16, 185, 129, 0.45)', color: '#34d399', flexShrink: 0 }}>
+                                Equipped
+                              </span>
+                            )}
+                            {isOtherSlot && (
+                              <span style={{ fontSize: '9.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', background: 'rgba(245, 158, 11, 0.16)', border: '1px solid rgba(245, 158, 11, 0.4)', color: '#fcd34d', flexShrink: 0 }}>
+                                Slot {equippedSlot + 1} · Swap
+                              </span>
+                            )}
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                            <span
+                              style={{
+                                fontSize: '10px',
+                                fontWeight: 800,
+                                padding: '2px 7px',
+                                borderRadius: '999px',
+                                background: `${typeHex}2e`,
+                                border: `1px solid ${typeHex}88`,
+                                color: '#f8fafc',
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.03em',
+                              }}
+                            >
+                              {move.type}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: '10px',
+                                fontWeight: 800,
+                                padding: '2px 7px',
+                                borderRadius: '999px',
+                                background: catStyle.bg,
+                                border: `1px solid ${catStyle.border}`,
+                                color: catStyle.color,
+                              }}
+                            >
+                              {catLabel}
+                            </span>
+                            <span style={{ marginLeft: 'auto', fontSize: '10.5px', fontWeight: 800, color: '#e2e8f0', fontVariantNumeric: 'tabular-nums' }}>
+                              {move.power ? `${move.power} BP` : '—'} · {move.maxPp} PP
+                            </span>
+                          </div>
+
+                          <p style={{ margin: 0, fontSize: '11px', color: '#94a3b8', lineHeight: 1.4 }}>
+                            {move.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '36px 16px', color: '#94a3b8' }}>
+                    <p style={{ margin: '0 0 12px', fontSize: '0.9rem' }}>No learnable moves match your current filters.</p>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        setPickerSearch('');
+                        setPickerTypeFilter('ALL');
+                        setPickerCategoryFilter('ALL');
+                      }}
+                    >
+                      Clear Filters
+                    </button>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

@@ -1,12 +1,33 @@
-import React, { useState } from 'react';
-import { motion } from 'motion/react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { BattleFormat, CustomPokemon, PlayerTeam } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { HELD_ITEMS } from '../data/items';
 import { peerManager } from '../network/peerManager';
 import { Swords, Copy, Check, Sparkles, Dices, Crown, Radio, Bot, Zap, Wrench, ClipboardPaste } from 'lucide-react';
 import { TypeBadge } from '../intro/TypeRing';
+import { useAppStore } from '../app/store';
 import '../styles/arena-menus.css';
+
+const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
+const PANEL_SPRING = { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.85 };
+const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const INSTANT_TRANSITION = { duration: 0.01 };
+
+type ConnectionStatus = 'IDLE' | 'HOSTING' | 'CONNECTING' | 'CONNECTED';
+
+const STATUS_META: Record<ConnectionStatus, { label: string; tone: string }> = {
+  IDLE: { label: 'Idle · Ready', tone: 'idle' },
+  HOSTING: { label: 'Waiting for Opponent', tone: 'hosting' },
+  CONNECTING: { label: 'Connecting Relay', tone: 'connecting' },
+  CONNECTED: { label: 'Connected', tone: 'connected' },
+};
+
+const formatItemDisplayName = (itemId?: string) => {
+  if (!itemId || itemId === 'none') return 'No item';
+  const itemObj = HELD_ITEMS.find((i) => i.id === itemId);
+  return itemObj?.name || itemId.replace(/_/g, ' ');
+};
 
 interface LobbyProps {
   format: BattleFormat;
@@ -33,11 +54,22 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [roomCode, setRoomCode] = useState<string>('');
   const [customHostCode, setCustomHostCode] = useState<string>('');
   const [joinCodeInput, setJoinCodeInput] = useState<string>('');
-  const [connectionStatus, setConnectionStatus] = useState<
-    'IDLE' | 'HOSTING' | 'CONNECTING' | 'CONNECTED'
-  >('IDLE');
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('IDLE');
   const [isCopied, setIsCopied] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const copyTimerRef = useRef<number | null>(null);
+
+  const storeReducedMotion = useAppStore((s) => s.settings.reducedMotion);
+  const osReducedMotion = useReducedMotion();
+  const reducedMotion = storeReducedMotion || Boolean(osReducedMotion);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   // Item Clause calculation
   const itemCounts: Record<string, number> = {};
@@ -47,6 +79,7 @@ export const Lobby: React.FC<LobbyProps> = ({
     }
   });
   const duplicateItemIds = Object.keys(itemCounts).filter((id) => itemCounts[id] > 1);
+  const duplicateItemLabels = duplicateItemIds.map((id) => formatItemDisplayName(id));
   const isItemClauseValid = duplicateItemIds.length === 0;
 
   const generateRoomCode = () => {
@@ -80,8 +113,9 @@ export const Lobby: React.FC<LobbyProps> = ({
           setErrorMessage('Peer disconnected.');
         }
       );
-    } catch (err: any) {
-      setErrorMessage('Failed to create room: ' + (err.message || 'Error'));
+    } catch (err: unknown) {
+      const reason = err instanceof Error ? err.message : 'Error';
+      setErrorMessage('Failed to create room: ' + reason);
       setConnectionStatus('IDLE');
     }
   };
@@ -122,7 +156,10 @@ export const Lobby: React.FC<LobbyProps> = ({
     if (roomCode) {
       navigator.clipboard.writeText(roomCode);
       setIsCopied(true);
-      setTimeout(() => setIsCopied(false), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setIsCopied(false), 2000);
     }
   };
 
@@ -145,7 +182,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   const handleLaunchBattle = () => {
     if (!isItemClauseValid) {
       setErrorMessage(
-        `Item Clause Violation: Duplicate item (${duplicateItemIds.join(', ')}) detected on your team! Each Pokémon must hold a unique item.`
+        `Item Clause Violation: Duplicate item (${duplicateItemLabels.join(', ')}) detected on your team! Each Pokémon must hold a unique item.`
       );
       return;
     }
@@ -159,12 +196,23 @@ export const Lobby: React.FC<LobbyProps> = ({
     }
   };
 
+  const statusMeta = STATUS_META[connectionStatus];
+  const layoutTransition = reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING;
+  const cardStateTransition = reducedMotion
+    ? INSTANT_TRANSITION
+    : { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.8 };
+
   return (
-    <div className="arena-menu-scene animate-in">
+    <div className="arena-menu-scene">
       <div className="arena-bg-watermark" aria-hidden />
 
       {/* Top Header */}
-      <header className="arena-header-bar">
+      <motion.header
+        className="arena-header-bar"
+        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.24, ease: GLIDE_EASE }}
+      >
         <div className="arena-header-left">
           <div className="arena-title-wrap">
             <h1>Multiplayer Battle Lobby</h1>
@@ -175,32 +223,38 @@ export const Lobby: React.FC<LobbyProps> = ({
         <div className="arena-header-badge">
           <Sparkles size={14} /> Cloud Relay P2P Live
         </div>
-      </header>
+      </motion.header>
 
       {/* 2-Column Panoramic Layout */}
       <div className="arena-grid-layout">
         {/* Left Column: Format & Deployed Battle Team */}
         <motion.div
           className="arena-card-panel"
-          initial={{ opacity: 0, x: -16 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.3 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reducedMotion ? INSTANT_TRANSITION : PANEL_SPRING}
         >
           <div className="arena-panel-title">
-            <h2><Swords size={18} /> Battle Format & Team</h2>
-            <span style={{ fontSize: '11px', color: 'var(--z-muted)', fontWeight: 600, letterSpacing: '0.05em' }}>
-              CURRENT SELECTION
-            </span>
+            <h2><Swords size={18} /> Battle Format &amp; Team</h2>
+            <span className="arena-panel-kicker">STEP 1 OF 2</span>
           </div>
 
           {/* Format selection cards */}
-          <div className="format-select-grid">
-            <div
+          <div className="format-select-grid" role="group" aria-label="Battle Format">
+            <button
+              type="button"
               className={`format-box-card ${format === 'Singles' ? 'active-orange' : ''}`}
               onClick={() => onFormatChange('Singles')}
-              role="button"
-              tabIndex={0}
+              aria-pressed={format === 'Singles'}
             >
+              {format === 'Singles' && (
+                <motion.span
+                  layoutId="lobby-format-highlight"
+                  className="format-card-active-bg orange"
+                  transition={layoutTransition}
+                  aria-hidden
+                />
+              )}
               <div className="format-box-top">
                 <div className="format-badge-big">1 v 1</div>
                 <div className="format-badge-sub">Singles</div>
@@ -215,14 +269,22 @@ export const Lobby: React.FC<LobbyProps> = ({
                 <h3>Singles (1v1)</h3>
                 <p>1 active on field. Bring 6, pick 3 to battle.</p>
               </div>
-            </div>
+            </button>
 
-            <div
+            <button
+              type="button"
               className={`format-box-card ${format === 'Doubles' ? 'active' : ''}`}
               onClick={() => onFormatChange('Doubles')}
-              role="button"
-              tabIndex={0}
+              aria-pressed={format === 'Doubles'}
             >
+              {format === 'Doubles' && (
+                <motion.span
+                  layoutId="lobby-format-highlight"
+                  className="format-card-active-bg cyan"
+                  transition={layoutTransition}
+                  aria-hidden
+                />
+              )}
               <div className="format-box-top">
                 <div className="format-badge-big">2 v 2</div>
                 <div className="format-badge-sub">Doubles VGC</div>
@@ -237,7 +299,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                 <h3>Doubles (2v2)</h3>
                 <p>Official VGC rules. 2 active Pokémon. Bring 6, pick 4.</p>
               </div>
-            </div>
+            </button>
           </div>
 
           {/* Deployed Party Roster Header */}
@@ -272,19 +334,18 @@ export const Lobby: React.FC<LobbyProps> = ({
             </div>
           </div>
 
-          {/* 6-Pokemon Roster Grid */}
+          {/* 6-Pokemon Roster Grid (2x3) */}
           <div className="team-mon-grid">
             {team.length > 0 ? (
               team.slice(0, 6).map((mon) => {
                 const spec = POKEMON_ROSTER.find((s) => s.id === mon.speciesId);
                 const types = spec?.types || ['Normal'];
                 const sprite = spec?.spriteUrl || `https://play.pokemonshowdown.com/sprites/gen5/${mon.speciesId}.png`;
-                const itemObj = HELD_ITEMS.find((i) => i.id === mon.item);
-                const itemClean = mon.item && mon.item !== 'none' ? (itemObj?.name || mon.item.replace(/_/g, ' ')) : 'No item';
+                const itemClean = formatItemDisplayName(mon.item);
 
                 return (
                   <div key={mon.id} className="mon-slot-card">
-                    <img src={sprite} alt={mon.nickname} className="mon-slot-sprite" />
+                    <img src={sprite} alt={mon.nickname} className="mon-slot-sprite" draggable={false} />
                     <div className="mon-slot-details">
                       <div className="mon-slot-name">{mon.nickname}</div>
                       <div className="mon-slot-sub">
@@ -314,7 +375,7 @@ export const Lobby: React.FC<LobbyProps> = ({
               </div>
             ) : (
               <div className="item-clause-badge invalid">
-                <span>⚠️</span> Duplicate item detected ({duplicateItemIds.join(', ')}). Unique items required for battle.
+                <span>⚠️</span> Duplicate item detected ({duplicateItemLabels.join(', ')}). Unique items required for battle.
               </div>
             )}
           </div>
@@ -323,207 +384,262 @@ export const Lobby: React.FC<LobbyProps> = ({
         {/* Right Column: Multiplayer Connection Console */}
         <motion.div
           className="arena-card-panel"
-          initial={{ opacity: 0, x: 16 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.3, delay: 0.05 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={
+            reducedMotion
+              ? INSTANT_TRANSITION
+              : { ...PANEL_SPRING, delay: 0.055 }
+          }
         >
           <div className="arena-panel-title">
             <h2><Radio size={18} /> Peer Connection Console</h2>
-            <span style={{ fontSize: '11px', color: '#38bdf8', fontWeight: 800, letterSpacing: '0.06em' }}>
-              {connectionStatus}
-            </span>
+            <div className={`webrtc-status-pill ${statusMeta.tone}`} role="status" aria-live="polite">
+              <span className="webrtc-radar-emitter" aria-hidden>
+                <span className="webrtc-radar-ring" />
+                <span className="webrtc-radar-ring delayed" />
+                <span className="webrtc-radar-dot" />
+              </span>
+              <span>{statusMeta.label}</span>
+            </div>
           </div>
 
-          {/* STATE: IDLE */}
-          {connectionStatus === 'IDLE' && (
-            <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-              <div className="mp-console-grid">
-                {/* Host Subpanel */}
-                <div className="mp-subpanel">
-                  <h4><Crown size={16} color="#fbbf24" /> Host Arena</h4>
-                  <p>Generate a room code or enter your own custom phrase to host a match.</p>
+          <AnimatePresence mode="wait">
+            {/* STATE: IDLE */}
+            {connectionStatus === 'IDLE' && (
+              <motion.div
+                key="state-idle"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.99 }}
+                transition={cardStateTransition}
+                style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}
+              >
+                <div className="mp-console-grid">
+                  {/* Host Subpanel */}
+                  <div className="mp-subpanel">
+                    <h4><Crown size={16} color="#fbbf24" /> Host Arena</h4>
+                    <p>Generate a room code or enter your own custom phrase to host a match.</p>
 
-                  <div className="mp-input-row">
-                    <input
-                      type="text"
-                      placeholder="CHAMP-XXXX"
-                      value={customHostCode}
-                      onChange={(e) => setCustomHostCode(e.target.value.toUpperCase())}
-                      className="mp-input"
-                    />
-                    <button
-                      className="mp-icon-btn"
-                      type="button"
-                      title="Generate Random Code"
-                      onClick={handleRandomizeHostCode}
-                    >
-                      <Dices size={18} />
+                    <div className="mp-input-row">
+                      <input
+                        type="text"
+                        placeholder="CHAMP-XXXX"
+                        value={customHostCode}
+                        onChange={(e) => setCustomHostCode(e.target.value.toUpperCase())}
+                        className="mp-input"
+                      />
+                      <button
+                        className="mp-icon-btn"
+                        type="button"
+                        title="Generate Random Code"
+                        onClick={handleRandomizeHostCode}
+                      >
+                        <Dices size={18} />
+                      </button>
+                    </div>
+
+                    <button type="button" className="mp-action-btn primary" onClick={handleCreateRoom}>
+                      <Crown size={16} /> Create Host Room
                     </button>
                   </div>
 
-                  <button className="mp-action-btn primary" onClick={handleCreateRoom}>
-                    <Crown size={16} /> Create Host Room
-                  </button>
-                </div>
+                  {/* Join Subpanel */}
+                  <div className="mp-subpanel">
+                    <h4><Swords size={16} color="#38bdf8" /> Join Arena</h4>
+                    <p>Enter the room code shared by your friend to link up instantly.</p>
 
-                {/* Join Subpanel */}
-                <div className="mp-subpanel">
-                  <h4><Swords size={16} color="#38bdf8" /> Join Arena</h4>
-                  <p>Enter the room code shared by your friend to link up instantly.</p>
+                    <div className="mp-input-row">
+                      <input
+                        type="text"
+                        placeholder="CHAMP-XXXX"
+                        value={joinCodeInput}
+                        onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                        className="mp-input"
+                      />
+                      <button
+                        className="mp-icon-btn"
+                        type="button"
+                        title="Paste Room Code from Clipboard"
+                        onClick={handlePasteJoinCode}
+                      >
+                        <ClipboardPaste size={18} />
+                      </button>
+                    </div>
 
-                  <div className="mp-input-row">
-                    <input
-                      type="text"
-                      placeholder="CHAMP-XXXX"
-                      value={joinCodeInput}
-                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                      className="mp-input"
-                    />
-                    <button
-                      className="mp-icon-btn"
-                      type="button"
-                      title="Paste Room Code from Clipboard"
-                      onClick={handlePasteJoinCode}
-                    >
-                      <ClipboardPaste size={18} />
+                    <button type="button" className="mp-action-btn secondary" onClick={handleJoinRoom}>
+                      <Swords size={16} /> Connect to Host
                     </button>
                   </div>
-
-                  <button className="mp-action-btn secondary" onClick={handleJoinRoom}>
-                    <Swords size={16} /> Connect to Host
-                  </button>
                 </div>
-              </div>
 
-              {/* Practice vs AI shortcut */}
-              <div style={{ marginTop: 'auto', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '16px', padding: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <div>
-                  <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#f1f5f9' }}>Testing solo while waiting?</div>
-                  <div style={{ fontSize: '12px', color: 'var(--z-muted)' }}>Launch an offline practice match against the CPU in {format} format.</div>
-                </div>
-                <button
-                  className="arena-back-btn"
-                  onClick={handleLaunchBattle}
-                  style={{ whiteSpace: 'nowrap', padding: '10px 18px', background: 'rgba(255, 122, 61, 0.15)', borderColor: 'rgba(255, 122, 61, 0.35)', color: '#ff9a3d' }}
-                >
-                  <Bot size={15} /> Practice vs CPU
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* STATE: HOSTING */}
-          {connectionStatus === 'HOSTING' && (
-            <div className="hosting-beacon-card">
-              <div className="hosting-radar-ping">
-                <Radio size={28} />
-              </div>
-
-              <h3 style={{ fontSize: '20px', fontWeight: 800, margin: '0 0 6px 0', color: '#fff' }}>
-                Waiting for Challenger...
-              </h3>
-              <p style={{ fontSize: '13px', color: 'var(--z-muted)', margin: '0 0 16px 0' }}>
-                Share this room code with your opponent. The match links automatically.
-              </p>
-
-              <div>
-                <div className="room-code-display">
-                  <span>{roomCode}</span>
+                {/* Practice vs AI shortcut */}
+                <div className="mp-practice-bar">
+                  <div>
+                    <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#f1f5f9' }}>Testing solo while waiting?</div>
+                    <div style={{ fontSize: '12px', color: 'var(--z-muted)' }}>Launch an offline practice match against the CPU in {format} format.</div>
+                  </div>
                   <button
-                    className="mp-icon-btn"
-                    onClick={handleCopyCode}
-                    title="Copy Code"
-                    style={{ padding: '8px 12px' }}
-                  >
-                    {isCopied ? <Check size={18} color="#34d399" /> : <Copy size={18} />}
-                  </button>
-                </div>
-              </div>
-
-              {isCopied && (
-                <div style={{ fontSize: '12px', color: '#34d399', fontWeight: 700, marginBottom: '12px' }}>
-                  ✓ Copied to clipboard! Send to your friend.
-                </div>
-              )}
-
-              <div style={{ marginTop: '20px' }}>
-                <button className="mp-action-btn secondary" onClick={handleCancelHosting} style={{ width: 'auto', margin: '0 auto', padding: '8px 24px' }}>
-                  Cancel Room
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* STATE: CONNECTING */}
-          {connectionStatus === 'CONNECTING' && (
-            <div className="hosting-beacon-card">
-              <div className="hosting-radar-ping">
-                <Zap size={28} />
-              </div>
-              <h3 style={{ fontSize: '20px', fontWeight: 800, margin: '0 0 8px 0', color: '#38bdf8' }}>
-                Establishing P2P Relay...
-              </h3>
-              <p style={{ fontSize: '13px', color: 'var(--z-muted)' }}>
-                Connecting to room host. Exchanging WebRTC session descriptors...
-              </p>
-            </div>
-          )}
-
-          {/* STATE: CONNECTED */}
-          {connectionStatus === 'CONNECTED' && (
-            <div className="connected-faceoff-card">
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '6px 14px', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', fontSize: '13px', fontWeight: 800, marginBottom: '12px' }}>
-                <Sparkles size={16} /> CHALLENGER LINKED!
-              </div>
-
-              <div className="faceoff-versus-row">
-                <div className="faceoff-player">
-                  <div className="faceoff-avatar">🎮</div>
-                  <strong style={{ fontSize: '14px', color: '#fff' }}>You (Player 1)</strong>
-                  <span style={{ fontSize: '11px', color: '#94a3b8' }}>{team.length} Pokémon</span>
-                </div>
-
-                <div className="faceoff-vs">VS</div>
-
-                <div className="faceoff-player">
-                  <div className="faceoff-avatar challenger">⚔️</div>
-                  <strong style={{ fontSize: '14px', color: '#fff' }}>Challenger</strong>
-                  <span style={{ fontSize: '11px', color: '#34d399' }}>Connected</span>
-                </div>
-              </div>
-
-              {peerManager.isHost ? (
-                <div>
-                  <p style={{ fontSize: '13px', color: '#cbd5e1', marginBottom: '16px' }}>
-                    You are the room host. When both players are ready, launch the arena battle!
-                  </p>
-                  <button
-                    className="arena-launch-btn"
+                    type="button"
+                    className="arena-back-btn mp-practice-btn"
                     onClick={handleLaunchBattle}
                   >
-                    <Crown size={22} fill="currentColor" />
-                    LAUNCH MULTIPLAYER BATTLE ({format.toUpperCase()})
+                    <Bot size={15} /> Practice vs CPU
                   </button>
                 </div>
-              ) : (
-                <div style={{ padding: '16px', background: 'rgba(0,0,0,0.3)', borderRadius: '14px' }}>
-                  <div style={{ fontSize: '14px', fontWeight: 700, color: '#38bdf8', marginBottom: '4px' }}>
-                    Awaiting Room Host to Launch
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#94a3b8' }}>
-                    Format: <strong style={{ color: '#fff' }}>{format}</strong>. Stand by!
+              </motion.div>
+            )}
+
+            {/* STATE: HOSTING */}
+            {connectionStatus === 'HOSTING' && (
+              <motion.div
+                key="state-hosting"
+                className="hosting-beacon-card"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.985 }}
+                transition={cardStateTransition}
+              >
+                <div className="hosting-radar-ping">
+                  <Radio size={28} />
+                </div>
+
+                <h3 style={{ fontSize: '20px', fontWeight: 800, margin: '0 0 6px 0', color: '#fff' }}>
+                  Waiting for Challenger...
+                </h3>
+                <p style={{ fontSize: '13px', color: 'var(--z-muted)', margin: '0 0 16px 0' }}>
+                  Share this room code with your opponent. The match links automatically.
+                </p>
+
+                <div>
+                  <div className="room-code-display">
+                    <span>{roomCode}</span>
+                    <button
+                      type="button"
+                      className="mp-icon-btn"
+                      onClick={handleCopyCode}
+                      title="Copy Code"
+                      style={{ padding: '8px 12px' }}
+                    >
+                      {isCopied ? <Check size={18} color="#34d399" /> : <Copy size={18} />}
+                    </button>
                   </div>
                 </div>
-              )}
-            </div>
-          )}
+
+                {isCopied && (
+                  <div style={{ fontSize: '12px', color: '#34d399', fontWeight: 700, marginBottom: '12px' }}>
+                    ✓ Copied to clipboard! Send to your friend.
+                  </div>
+                )}
+
+                <div style={{ marginTop: '20px' }}>
+                  <button
+                    type="button"
+                    className="mp-action-btn secondary"
+                    onClick={handleCancelHosting}
+                    style={{ width: 'auto', margin: '0 auto', padding: '8px 24px' }}
+                  >
+                    Cancel Room
+                  </button>
+                </div>
+              </motion.div>
+            )}
+
+            {/* STATE: CONNECTING */}
+            {connectionStatus === 'CONNECTING' && (
+              <motion.div
+                key="state-connecting"
+                className="hosting-beacon-card"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.985 }}
+                transition={cardStateTransition}
+              >
+                <div className="hosting-radar-ping">
+                  <Zap size={28} />
+                </div>
+                <h3 style={{ fontSize: '20px', fontWeight: 800, margin: '0 0 8px 0', color: '#38bdf8' }}>
+                  Establishing P2P Relay...
+                </h3>
+                <p style={{ fontSize: '13px', color: 'var(--z-muted)' }}>
+                  Connecting to room host. Exchanging WebRTC session descriptors...
+                </p>
+              </motion.div>
+            )}
+
+            {/* STATE: CONNECTED */}
+            {connectionStatus === 'CONNECTED' && (
+              <motion.div
+                key="state-connected"
+                className="connected-faceoff-card"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.975 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.985 }}
+                transition={cardStateTransition}
+              >
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '6px 14px', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', fontSize: '13px', fontWeight: 800, marginBottom: '12px' }}>
+                  <Sparkles size={16} /> CHALLENGER LINKED!
+                </div>
+
+                <div className="faceoff-versus-row">
+                  <div className="faceoff-player">
+                    <div className="faceoff-avatar">🎮</div>
+                    <strong style={{ fontSize: '14px', color: '#fff' }}>You (Player 1)</strong>
+                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>{team.length} Pokémon</span>
+                  </div>
+
+                  <div className="faceoff-vs">VS</div>
+
+                  <div className="faceoff-player">
+                    <div className="faceoff-avatar challenger">⚔️</div>
+                    <strong style={{ fontSize: '14px', color: '#fff' }}>Challenger</strong>
+                    <span style={{ fontSize: '11px', color: '#34d399' }}>Connected</span>
+                  </div>
+                </div>
+
+                {peerManager.isHost ? (
+                  <div>
+                    <p style={{ fontSize: '13px', color: '#cbd5e1', marginBottom: '16px' }}>
+                      You are the room host. When both players are ready, launch the arena battle!
+                    </p>
+                    <button
+                      type="button"
+                      className="arena-launch-btn"
+                      onClick={handleLaunchBattle}
+                    >
+                      <Crown size={22} fill="currentColor" />
+                      LAUNCH MULTIPLAYER BATTLE ({format.toUpperCase()})
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ padding: '16px', background: 'rgba(0,0,0,0.3)', borderRadius: '14px' }}>
+                    <div style={{ fontSize: '14px', fontWeight: 700, color: '#38bdf8', marginBottom: '4px' }}>
+                      Awaiting Room Host to Launch
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#94a3b8' }}>
+                      Format: <strong style={{ color: '#fff' }}>{format}</strong>. Stand by!
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Error Banner */}
-          {errorMessage && (
-            <div style={{ marginTop: '16px', padding: '12px 16px', borderRadius: '12px', background: 'rgba(244, 63, 94, 0.15)', border: '1px solid rgba(244, 63, 94, 0.35)', color: '#fb7185', fontSize: '13px', fontWeight: 600 }}>
-              {errorMessage}
-            </div>
-          )}
+          <AnimatePresence>
+            {errorMessage && (
+              <motion.div
+                className="arena-error-banner"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.18, ease: GLIDE_EASE }}
+                role="alert"
+              >
+                {errorMessage}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </motion.div>
       </div>
     </div>

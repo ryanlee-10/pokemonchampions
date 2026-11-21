@@ -1,6 +1,7 @@
 import React from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Trophy, Swords, RotateCcw, ArrowLeft, Clock, Skull, Zap, ShieldAlert } from 'lucide-react';
+import { useAppStore } from '../app/store';
 
 export interface BattleStats {
   turns: number;
@@ -16,6 +17,12 @@ export interface ResultScreenProps {
   onRematch: () => void;
   onExit: () => void;
 }
+
+const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const CARD_SPRING = { type: 'spring' as const, stiffness: 320, damping: 32, mass: 0.9 };
+const BADGE_SPRING = { type: 'spring' as const, stiffness: 340, damping: 28, mass: 0.85 };
+const TILE_SPRING = { type: 'spring' as const, stiffness: 380, damping: 34, mass: 0.85 };
+const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
 
 const VICTORY_PARTICLES = Array.from({ length: 16 }, (_, i) => ({
   id: i,
@@ -33,8 +40,32 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
   onRematch,
   onExit,
 }) => {
+  const storeReducedMotion = useAppStore((s) => s.settings.reducedMotion);
+  const systemReducedMotion = useReducedMotion();
+  const reducedMotion = storeReducedMotion || Boolean(systemReducedMotion);
+
   const isVictory = winner === 'Player';
   const isDraw = winner === 'Draw';
+
+  const statsGridVariants = {
+    hidden: {},
+    show: {
+      transition: {
+        staggerChildren: reducedMotion ? 0 : 0.075,
+        delayChildren: reducedMotion ? 0 : 0.24,
+      },
+    },
+  };
+
+  const statTileVariants = {
+    hidden: reducedMotion ? { opacity: 1 } : { opacity: 0, y: 18, scale: 0.95 },
+    show: {
+      opacity: 1,
+      y: 0,
+      scale: 1,
+      transition: reducedMotion ? { duration: 0.01 } : TILE_SPRING,
+    },
+  };
 
   const themeColors = isVictory
     ? {
@@ -113,7 +144,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
       />
 
       {/* Floating particles */}
-      {isVictory && (
+      {isVictory && !reducedMotion && (
         <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
           {VICTORY_PARTICLES.map((p) => (
             <motion.div
@@ -150,9 +181,9 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 
       {/* Main Container */}
       <motion.div
-        initial={{ opacity: 0, scale: 0.85, y: 30 }}
+        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.93, y: 22 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+        transition={reducedMotion ? { duration: 0.01 } : CARD_SPRING}
         style={{
           position: 'relative',
           zIndex: 10,
@@ -163,7 +194,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
           width: '92%',
           padding: '2.5rem 2rem',
           borderRadius: '32px',
-          background: 'rgba(10, 11, 26, 0.82)',
+          background: 'rgba(10, 11, 26, 0.84)',
           border: `1.5px solid ${themeColors.accentBorder}`,
           backdropFilter: 'blur(20px)',
           boxShadow: '0 24px 64px rgba(0, 0, 0, 0.8), 0 0 40px rgba(0, 0, 0, 0.5)',
@@ -171,9 +202,9 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
       >
         {/* Main Graphic / Badge */}
         <motion.div
-          initial={{ scale: 0, rotate: -15 }}
-          animate={{ scale: 1, rotate: 0 }}
-          transition={{ type: 'spring', stiffness: 260, damping: 20, delay: 0.15 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: -10, rotate: isVictory ? -10 : 6 }}
+          animate={{ opacity: 1, scale: 1, y: 0, rotate: 0 }}
+          transition={reducedMotion ? { duration: 0.01 } : { ...BADGE_SPRING, delay: 0.08 }}
           style={{
             position: 'relative',
             width: '110px',
@@ -197,8 +228,8 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 
           {isVictory && (
             <motion.div
-              animate={{ rotate: 360 }}
-              transition={{ duration: 12, repeat: Infinity, ease: 'linear' }}
+              animate={reducedMotion ? undefined : { rotate: 360 }}
+              transition={reducedMotion ? undefined : { duration: 12, repeat: Infinity, ease: 'linear' }}
               style={{
                 position: 'absolute',
                 inset: -12,
@@ -212,9 +243,9 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 
         {/* Title & Subtitle */}
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, delay: 0.25 }}
+          transition={{ duration: reducedMotion ? 0.01 : 0.28, delay: reducedMotion ? 0 : 0.16, ease: GLIDE_EASE }}
           style={{ textAlign: 'center', marginBottom: '1.75rem' }}
         >
           <h1
@@ -246,11 +277,11 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
           </p>
         </motion.div>
 
-        {/* Post-Match Details: Battle Stats Cards */}
+        {/* Post-Match Details: Staggered Battle Stats Cards */}
         <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, delay: 0.35 }}
+          variants={statsGridVariants}
+          initial="hidden"
+          animate="show"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(3, 1fr)',
@@ -260,10 +291,13 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
           }}
         >
           {/* Turns Taken */}
-          <div
+          <motion.div
+            variants={statTileVariants}
+            whileHover={reducedMotion ? undefined : { y: -3 }}
+            transition={SNAP_SPRING}
             style={{
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
+              background: 'rgba(255, 255, 255, 0.045)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
               borderRadius: '20px',
               padding: '1rem',
               display: 'flex',
@@ -290,16 +324,19 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
             <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
               Turns Taken
             </span>
-            <span style={{ fontSize: '1.75rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.2rem' }}>
+            <span style={{ fontSize: '1.75rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.2rem', fontVariantNumeric: 'tabular-nums' }}>
               {stats.turns}
             </span>
-          </div>
+          </motion.div>
 
           {/* Pokémon Fainted */}
-          <div
+          <motion.div
+            variants={statTileVariants}
+            whileHover={reducedMotion ? undefined : { y: -3 }}
+            transition={SNAP_SPRING}
             style={{
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
+              background: 'rgba(255, 255, 255, 0.045)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
               borderRadius: '20px',
               padding: '1rem',
               display: 'flex',
@@ -326,16 +363,19 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
             <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
               Pokémon Down
             </span>
-            <span style={{ fontSize: '1.75rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.2rem' }}>
+            <span style={{ fontSize: '1.75rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.2rem', fontVariantNumeric: 'tabular-nums' }}>
               {stats.playerFainted} <small style={{ fontSize: '0.9rem', color: 'rgba(255,255,255,0.4)' }}>vs</small> {stats.opponentFainted}
             </span>
-          </div>
+          </motion.div>
 
           {/* Total Damage Dealt */}
-          <div
+          <motion.div
+            variants={statTileVariants}
+            whileHover={reducedMotion ? undefined : { y: -3 }}
+            transition={SNAP_SPRING}
             style={{
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
+              background: 'rgba(255, 255, 255, 0.045)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
               borderRadius: '20px',
               padding: '1rem',
               display: 'flex',
@@ -362,17 +402,17 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
             <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
               Damage Dealt
             </span>
-            <span style={{ fontSize: '1.75rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.2rem' }}>
+            <span style={{ fontSize: '1.75rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.2rem', fontVariantNumeric: 'tabular-nums' }}>
               {stats.totalDamageDealt} <small style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.4)' }}>HP</small>
             </span>
-          </div>
+          </motion.div>
         </motion.div>
 
         {/* Bottom Routing Buttons */}
         <motion.div
-          initial={{ opacity: 0, y: 16 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, delay: 0.45 }}
+          transition={{ duration: reducedMotion ? 0.01 : 0.28, delay: reducedMotion ? 0 : 0.42, ease: GLIDE_EASE }}
           style={{
             display: 'flex',
             gap: '1rem',
@@ -381,8 +421,12 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
           }}
         >
           {/* Rematch Button */}
-          <button
+          <motion.button
+            type="button"
             onClick={onRematch}
+            whileHover={reducedMotion ? undefined : { y: -2, scale: 1.02 }}
+            whileTap={reducedMotion ? undefined : { scale: 0.98 }}
+            transition={SNAP_SPRING}
             style={{
               flex: 1,
               padding: '1rem 1.5rem',
@@ -400,22 +444,19 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               justifyContent: 'center',
               gap: '0.6rem',
               boxShadow: `0 8px 24px ${themeColors.primary}55`,
-              transition: 'transform 0.2s, box-shadow 0.2s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = 'translateY(-2px) scale(1.02)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = 'none';
             }}
           >
             <RotateCcw size={18} />
             <span>Rematch</span>
-          </button>
+          </motion.button>
 
           {/* Back to Menu / Lobby Button */}
-          <button
+          <motion.button
+            type="button"
             onClick={onExit}
+            whileHover={reducedMotion ? undefined : { y: -2, scale: 1.02, backgroundColor: 'rgba(255, 255, 255, 0.14)', borderColor: '#ffffff' }}
+            whileTap={reducedMotion ? undefined : { scale: 0.98 }}
+            transition={SNAP_SPRING}
             style={{
               flex: 1,
               padding: '1rem 1.5rem',
@@ -433,22 +474,11 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               justifyContent: 'center',
               gap: '0.6rem',
               backdropFilter: 'blur(8px)',
-              transition: 'transform 0.2s, background 0.2s, border-color 0.2s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = 'translateY(-2px) scale(1.02)';
-              e.currentTarget.style.background = 'rgba(255, 255, 255, 0.14)';
-              e.currentTarget.style.borderColor = '#fff';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = 'none';
-              e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
             }}
           >
             <ArrowLeft size={18} />
             <span>{isMultiplayer ? 'Back to Lobby' : 'Back to Menu'}</span>
-          </button>
+          </motion.button>
         </motion.div>
       </motion.div>
     </div>

@@ -1,0 +1,29 @@
+/* ===== Champions Broadcast Glass — Unified Design & Motion Tokens ===== */
+:root {
+  /* Layered broadcast dark glass surfaces */
+  --surface-0: #07070f;
+  --surface-1: rgba(16, 19, 38, 0.78);
+  --surface-2: rgba(24, 29, 56, 0.9);
+  --surface-glass-blur: 18px;
+
+  /* Hairline & luminous accent borders */
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-glow: rgba(56, 189, 248, 0.42);
+
+  /* Consistent radius scale */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+
+  /* Motion easing curves */
+  --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.34, 1.4, 0.64, 1);
+
+  /* Shared glass shadows */
+  --shadow-glass: 0 18px 42px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-float: 0 26px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}

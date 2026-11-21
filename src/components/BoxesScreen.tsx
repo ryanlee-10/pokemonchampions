@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
-import type { CustomPokemon, PlayerTeam } from '../types/pokemon';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import type { CustomPokemon, PlayerTeam, StatBlock } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { MOVES_DATABASE } from '../data/moves';
+import { HELD_ITEMS } from '../data/items';
+import { useAppStore } from '../app/store';
 
 import {
   Package,
@@ -15,10 +18,13 @@ import {
   Upload,
   Copy,
   Check,
+  CheckCircle2,
+  ChevronDown,
   FileText,
   AlertTriangle,
   Dumbbell,
-  Sparkles
+  Sparkles,
+  XCircle
 } from 'lucide-react';
 import { ItemSelect } from './ItemSelect';
 import { exportTeamToShowdown, parseShowdownText, validateRegMCTeam } from '../utils/showdownParser';
@@ -79,20 +85,162 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
   const [boxSearchQuery, setBoxSearchQuery] = useState<string>('');
   const [editingTeamNameIdx, setEditingTeamNameIdx] = useState<number | null>(null);
   const [newTeamNameInput, setNewTeamNameInput] = useState<string>('');
+  const [showLegalityPopover, setShowLegalityPopover] = useState<boolean>(false);
+  const legalityRef = useRef<HTMLDivElement | null>(null);
+
+  const prefersReducedMotion = useReducedMotion();
+  const settingReducedMotion = useAppStore((s) => s.settings.reducedMotion);
+  const reducedMotion = Boolean(prefersReducedMotion || settingReducedMotion);
+
+  useEffect(() => {
+    if (!showLegalityPopover) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (legalityRef.current && !legalityRef.current.contains(event.target as Node)) {
+        setShowLegalityPopover(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowLegalityPopover(false);
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showLegalityPopover]);
+
+  useEffect(() => {
+    if (!showAddModal && !showShowdownModal) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowAddModal(false);
+        setShowShowdownModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showAddModal, showShowdownModal]);
 
   const currentTeam = battleTeams[activeTeamIdx] || battleTeams[0];
   const currentTeamPokemon = currentTeam ? currentTeam.pokemon : [];
 
-  // Reg M-C Legality validation & Mega Stone count for active team
+  // Reg M-C Legality validation & detailed checklist breakdown for active team
   const regValidation = validateRegMCTeam(currentTeamPokemon);
   let megaCapableCount = 0;
+  const speciesCounts = new Map<string, number>();
+  const itemCounts = new Map<string, number>();
+  const spViolations: string[] = [];
+  const statKeys: (keyof StatBlock)[] = ['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'];
+
   currentTeamPokemon.forEach((p) => {
     const spec = POKEMON_ROSTER.find((s) => s.id === p.speciesId);
-    if (spec?.megaForm) {
-      const forms = Array.isArray(spec.megaForm) ? spec.megaForm : [spec.megaForm];
-      if (forms.some((f) => f.megaStoneId === p.item)) megaCapableCount++;
+    const label = p.nickname?.trim() || spec?.name || p.speciesId;
+    speciesCounts.set(p.speciesId, (speciesCounts.get(p.speciesId) || 0) + 1);
+
+    if (p.item && p.item !== 'none') {
+      itemCounts.set(p.item, (itemCounts.get(p.item) || 0) + 1);
+      const itemObj = HELD_ITEMS.find((i) => i.id === p.item);
+      const matchesSpeciesMega = spec?.megaForm
+        ? (Array.isArray(spec.megaForm) ? spec.megaForm : [spec.megaForm]).some(
+            (f) => f.megaStoneId === p.item
+          )
+        : false;
+      if (itemObj?.isMegaStone || matchesSpeciesMega) megaCapableCount++;
+    }
+
+    const evs = p.evs || { hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 };
+    let totalSp = 0;
+    let statOutOfRange = false;
+    for (const k of statKeys) {
+      const val = evs[k] ?? 0;
+      if (!Number.isFinite(val) || val < 0 || val > 32) statOutOfRange = true;
+      totalSp += Number.isFinite(val) ? val : 0;
+    }
+    if (statOutOfRange) {
+      spViolations.push(`${label} (stat > 32 SP)`);
+    } else if (totalSp > 66) {
+      spViolations.push(`${label} (${totalSp}/66 SP)`);
     }
   });
+
+  const duplicateSpeciesNames: string[] = [];
+  for (const [speciesId, count] of speciesCounts.entries()) {
+    if (count > 1) {
+      const specName = POKEMON_ROSTER.find((s) => s.id === speciesId)?.name || speciesId;
+      duplicateSpeciesNames.push(`${specName} (${count}×)`);
+    }
+  }
+
+  const duplicateItemNames: string[] = [];
+  for (const [itemId, count] of itemCounts.entries()) {
+    if (count > 1) {
+      const itemName = HELD_ITEMS.find((i) => i.id === itemId)?.name || itemId;
+      duplicateItemNames.push(`${itemName} (${count}×)`);
+    }
+  }
+
+  const teamLen = currentTeamPokemon.length;
+  const legalityChecklist: Array<{
+    id: string;
+    label: string;
+    status: 'pass' | 'warn' | 'fail';
+    detail: string;
+  }> = [
+    {
+      id: 'team-size',
+      label: 'Team Size',
+      status: teamLen >= 4 && teamLen <= 6 ? 'pass' : teamLen === 3 ? 'warn' : 'fail',
+      detail:
+        teamLen > 6
+          ? `${teamLen}/6 Pokémon — maximum 6 allowed`
+          : teamLen >= 4
+            ? `${teamLen}/6 Pokémon — Legal for Singles & Doubles`
+            : teamLen === 3
+              ? '3/6 Pokémon — Singles only (Doubles needs 4–6)'
+              : `${teamLen}/6 Pokémon — Need 3+ (Singles) or 4+ (Doubles)`,
+    },
+    {
+      id: 'species-clause',
+      label: 'Species Clause',
+      status: duplicateSpeciesNames.length === 0 ? 'pass' : 'fail',
+      detail:
+        duplicateSpeciesNames.length === 0
+          ? teamLen > 0
+            ? `All ${teamLen} species unique`
+            : 'No duplicate species'
+          : `Duplicate: ${duplicateSpeciesNames.join(', ')}`,
+    },
+    {
+      id: 'item-clause',
+      label: 'Item Clause',
+      status: duplicateItemNames.length === 0 ? 'pass' : 'fail',
+      detail:
+        duplicateItemNames.length === 0
+          ? 'No duplicate held items'
+          : `Duplicate: ${duplicateItemNames.join(', ')}`,
+    },
+    {
+      id: 'sp-cap',
+      label: '66-SP Cap',
+      status: spViolations.length === 0 ? 'pass' : 'fail',
+      detail:
+        spViolations.length === 0
+          ? 'All members within 0–32/stat & ≤66 SP'
+          : spViolations.join('; '),
+    },
+    {
+      id: 'mega-stones',
+      label: 'Mega Stone Count',
+      status: megaCapableCount > 1 ? 'warn' : 'pass',
+      detail:
+        megaCapableCount === 0
+          ? '0 equipped (optional)'
+          : megaCapableCount === 1
+            ? '1 Mega Stone ready'
+            : `${megaCapableCount} equipped — 1 Mega Evolution per battle`,
+    },
+  ];
 
   const handleQuickExportPokepaste = async () => {
     const text = exportTeamToShowdown(currentTeamPokemon);
@@ -359,10 +507,23 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
             </button>
           </div>
 
-          {/* Squad Status & Reg M-C Legality Banner */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px 12px', borderRadius: '10px', background: 'rgba(15, 23, 42, 0.65)', border: '1px solid rgba(255,255,255,0.08)', marginBottom: '8px' }}>
+          {/* Squad Status & Interactive Reg M-C Legality Checklist Banner */}
+          <div
+            ref={legalityRef}
+            style={{
+              position: 'relative',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+              padding: '8px 12px',
+              borderRadius: '10px',
+              background: 'rgba(15, 23, 42, 0.65)',
+              border: '1px solid rgba(255,255,255,0.08)',
+              marginBottom: '8px',
+            }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '11px', fontWeight: 800, color: '#cbd5e1', letterSpacing: '0.04em' }}>
+              <span style={{ fontSize: '11px', fontWeight: 800, color: '#cbd5e1', letterSpacing: '0.04em', fontVariantNumeric: 'tabular-nums' }}>
                 SQUAD ({currentTeamPokemon.length}/6)
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
@@ -371,27 +532,167 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                     <Sparkles size={11} /> {megaCapableCount} Mega ({megaCapableCount > 1 ? '1/Battle' : 'Ready'})
                   </span>
                 )}
-                <span
+                <button
+                  type="button"
+                  onClick={() => setShowLegalityPopover((open) => !open)}
+                  aria-expanded={showLegalityPopover}
+                  aria-haspopup="dialog"
+                  title="Inspect Regulation M-C Legality Checklist"
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '4px',
-                    padding: '2px 8px',
+                    padding: '3px 9px',
                     borderRadius: '999px',
                     fontSize: '10px',
                     fontWeight: 800,
-                    background: regValidation.valid ? 'rgba(16, 185, 129, 0.14)' : 'rgba(244, 63, 94, 0.16)',
-                    border: `1px solid ${regValidation.valid ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.45)'}`,
-                    color: regValidation.valid ? '#34d399' : '#fda4af',
+                    cursor: 'pointer',
+                    background: regValidation.valid
+                      ? regValidation.warnings.length > 0
+                        ? 'rgba(245, 158, 11, 0.16)'
+                        : 'rgba(16, 185, 129, 0.16)'
+                      : 'rgba(244, 63, 94, 0.18)',
+                    border: `1px solid ${
+                      regValidation.valid
+                        ? regValidation.warnings.length > 0
+                          ? 'rgba(245, 158, 11, 0.45)'
+                          : 'rgba(16, 185, 129, 0.45)'
+                        : 'rgba(244, 63, 94, 0.5)'
+                    }`,
+                    color: regValidation.valid
+                      ? regValidation.warnings.length > 0
+                        ? '#fcd34d'
+                        : '#34d399'
+                      : '#fda4af',
+                    boxShadow: showLegalityPopover ? '0 0 0 2px rgba(56, 189, 248, 0.28)' : 'none',
+                    transition: 'box-shadow 0.16s ease, filter 0.16s ease',
                   }}
                 >
-                  {regValidation.valid ? <Check size={11} /> : <AlertTriangle size={11} />}
+                  {regValidation.valid ? (
+                    regValidation.warnings.length > 0 ? <AlertTriangle size={11} /> : <Check size={11} />
+                  ) : (
+                    <AlertTriangle size={11} />
+                  )}
                   {regValidation.valid
-                    ? 'Reg M-C Legal'
+                    ? regValidation.warnings.length > 0
+                      ? `Reg M-C Legal (${regValidation.warnings.length} Note${regValidation.warnings.length > 1 ? 's' : ''})`
+                      : 'Reg M-C Legal'
                     : `Reg M-C: ${regValidation.errors.length} Issue${regValidation.errors.length > 1 ? 's' : ''}`}
-                </span>
+                  <ChevronDown
+                    size={11}
+                    style={{
+                      transform: showLegalityPopover ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: reducedMotion ? 'none' : 'transform 0.18s ease',
+                    }}
+                  />
+                </button>
               </div>
             </div>
+
+            <AnimatePresence>
+              {showLegalityPopover && (
+                <motion.div
+                  role="dialog"
+                  aria-label="Regulation M-C Legality Checklist"
+                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+                  transition={
+                    reducedMotion
+                      ? { duration: 0.01 }
+                      : { type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }
+                  }
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 6px)',
+                    left: 0,
+                    right: 0,
+                    zIndex: 60,
+                    padding: '12px',
+                    borderRadius: '14px',
+                    background: 'rgba(11, 15, 32, 0.96)',
+                    border: '1px solid rgba(148, 163, 184, 0.24)',
+                    backdropFilter: 'blur(18px)',
+                    WebkitBackdropFilter: 'blur(18px)',
+                    boxShadow: '0 20px 44px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(56, 189, 248, 0.12)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', paddingBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                    <span style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#e2e8f0' }}>
+                      Reg M-C Legality Checklist
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowLegalityPopover(false)}
+                      aria-label="Close legality checklist"
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        color: '#94a3b8',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        padding: '2px',
+                        borderRadius: '6px',
+                      }}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                    {legalityChecklist.map((item) => {
+                      const iconColor =
+                        item.status === 'pass' ? '#34d399' : item.status === 'warn' ? '#fbbf24' : '#fb7185';
+                      const rowBg =
+                        item.status === 'pass'
+                          ? 'rgba(16, 185, 129, 0.08)'
+                          : item.status === 'warn'
+                            ? 'rgba(245, 158, 11, 0.1)'
+                            : 'rgba(244, 63, 94, 0.12)';
+                      const rowBorder =
+                        item.status === 'pass'
+                          ? 'rgba(16, 185, 129, 0.24)'
+                          : item.status === 'warn'
+                            ? 'rgba(245, 158, 11, 0.3)'
+                            : 'rgba(244, 63, 94, 0.34)';
+
+                      return (
+                        <div
+                          key={item.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: '8px',
+                            padding: '7px 9px',
+                            borderRadius: '9px',
+                            background: rowBg,
+                            border: `1px solid ${rowBorder}`,
+                          }}
+                        >
+                          <span style={{ color: iconColor, flexShrink: 0, marginTop: '1px', display: 'inline-flex' }}>
+                            {item.status === 'pass' ? (
+                              <CheckCircle2 size={14} />
+                            ) : item.status === 'warn' ? (
+                              <AlertTriangle size={14} />
+                            ) : (
+                              <XCircle size={14} />
+                            )}
+                          </span>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: '11px', fontWeight: 800, color: '#f1f5f9', lineHeight: 1.25 }}>
+                              {item.label}
+                            </div>
+                            <div style={{ fontSize: '10.5px', color: '#cbd5e1', lineHeight: 1.35, marginTop: '2px' }}>
+                              {item.detail}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             {(regValidation.errors.length > 0 || regValidation.warnings.length > 0) && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                 {regValidation.errors.map((err, idx) => (
@@ -444,83 +745,105 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
               const spec = pkmn ? POKEMON_ROSTER.find(s => s.id === pkmn.speciesId) : null;
               const isSelected = selectedSlot?.location === 'TEAM' && selectedSlot.index === slotIdx;
               const isDragging = draggedSlot?.location === 'TEAM' && draggedSlot.index === slotIdx;
+              const slotMotionTransition = reducedMotion
+                ? { duration: 0.01 }
+                : {
+                    layout: { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 },
+                    opacity: { duration: 0.18 },
+                    y: { duration: 0.2, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
+                    scale: { duration: 0.2, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
+                  };
 
               if (pkmn && spec) {
                 return (
-                  <div 
-                    key={pkmn.id} 
-                    className={`team-slot ${isSelected ? 'selected' : ''} ${isDragging ? 'opacity-50' : ''}`}
-                    onClick={() => handleSlotClick('TEAM', slotIdx, pkmn.id)}
-                    draggable
-                    onDragStart={(e) => handleDragStart(e, 'TEAM', slotIdx, pkmn.id)}
-                    onDragOver={handleDragOver}
-                    onDrop={(e) => handleDrop(e, 'TEAM', slotIdx, pkmn.id)}
-                    onDragEnd={handleDragEnd}
+                  <motion.div
+                    key={pkmn.id}
+                    layout={reducedMotion ? false : 'position'}
+                    initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={slotMotionTransition}
                   >
-                    <img src={spec.spriteUrl} alt={spec.name} className="slot-sprite" draggable={false} />
-                    <div className="slot-info" style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                        <div className="slot-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {pkmn.nickname || spec.name}
+                    <div
+                      className={`team-slot ${isSelected ? 'selected' : ''} ${isDragging ? 'opacity-50' : ''}`}
+                      onClick={() => handleSlotClick('TEAM', slotIdx, pkmn.id)}
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, 'TEAM', slotIdx, pkmn.id)}
+                      onDragOver={handleDragOver}
+                      onDrop={(e) => handleDrop(e, 'TEAM', slotIdx, pkmn.id)}
+                      onDragEnd={handleDragEnd}
+                    >
+                      <img src={spec.spriteUrl} alt={spec.name} className="slot-sprite" draggable={false} />
+                      <div className="slot-info" style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                          <div className="slot-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {pkmn.nickname || spec.name}
+                          </div>
+                          {onTrainPokemon && (
+                            <button
+                              type="button"
+                              title="Train SP & Moves"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onTrainPokemon(pkmn.id);
+                              }}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '2px 7px',
+                                borderRadius: '6px',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                background: 'rgba(56, 189, 248, 0.14)',
+                                border: '1px solid rgba(56, 189, 248, 0.35)',
+                                color: '#38bdf8',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Dumbbell size={11} /> Train
+                            </button>
+                          )}
                         </div>
-                        {onTrainPokemon && (
-                          <button
-                            type="button"
-                            title="Train SP & Moves"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onTrainPokemon(pkmn.id);
-                            }}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              padding: '2px 7px',
-                              borderRadius: '6px',
-                              fontSize: '10px',
-                              fontWeight: 700,
-                              background: 'rgba(56, 189, 248, 0.14)',
-                              border: '1px solid rgba(56, 189, 248, 0.35)',
-                              color: '#38bdf8',
-                              cursor: 'pointer',
-                              flexShrink: 0,
-                            }}
-                          >
-                            <Dumbbell size={11} /> Train
-                          </button>
-                        )}
-                      </div>
-                      <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                        {pkmn.ability} · {pkmn.nature}
-                      </div>
-                      <div className="slot-item" onClick={(e) => e.stopPropagation()}>
-                        <ItemSelect
-                          value={pkmn.item}
-                          onChange={(itemId) => handleItemChange(pkmn.id, 'TEAM', itemId)}
-                          takenItemMap={currentTeamPokemon.reduce((acc, teammate) => {
-                            if (teammate.id !== pkmn.id && teammate.item && teammate.item !== 'none') {
-                              const teammateSpec = POKEMON_ROSTER.find((s) => s.id === teammate.speciesId);
-                              acc[teammate.item] = teammate.nickname || teammateSpec?.name || 'Teammate';
-                            }
-                            return acc;
-                          }, {} as Record<string, string>)}
-                          enforceItemClause={true}
-                        />
+                        <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                          {pkmn.ability} · {pkmn.nature}
+                        </div>
+                        <div className="slot-item" onClick={(e) => e.stopPropagation()}>
+                          <ItemSelect
+                            value={pkmn.item}
+                            onChange={(itemId) => handleItemChange(pkmn.id, 'TEAM', itemId)}
+                            takenItemMap={currentTeamPokemon.reduce((acc, teammate) => {
+                              if (teammate.id !== pkmn.id && teammate.item && teammate.item !== 'none') {
+                                const teammateSpec = POKEMON_ROSTER.find((s) => s.id === teammate.speciesId);
+                                acc[teammate.item] = teammate.nickname || teammateSpec?.name || 'Teammate';
+                              }
+                              return acc;
+                            }, {} as Record<string, string>)}
+                            enforceItemClause={true}
+                          />
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  </motion.div>
                 );
               } else {
                 return (
-                  <div 
-                    key={`empty_${slotIdx}`} 
-                    className={`team-slot empty ${isSelected ? 'selected' : ''}`} 
-                    onClick={() => handleSlotClick('TEAM', slotIdx)}
-                    onDragOver={handleDragOver}
-                    onDrop={(e) => handleDrop(e, 'TEAM', slotIdx)}
+                  <motion.div
+                    key={`empty_${slotIdx}`}
+                    layout={reducedMotion ? false : 'position'}
+                    initial={reducedMotion ? false : { opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={slotMotionTransition}
                   >
-                    <span>Empty Slot {slotIdx + 1}</span>
-                  </div>
+                    <div
+                      className={`team-slot empty ${isSelected ? 'selected' : ''}`}
+                      onClick={() => handleSlotClick('TEAM', slotIdx)}
+                      onDragOver={handleDragOver}
+                      onDrop={(e) => handleDrop(e, 'TEAM', slotIdx)}
+                    >
+                      <span>Empty Slot {slotIdx + 1}</span>
+                    </div>
+                  </motion.div>
                 );
               }
             })}
@@ -646,86 +969,131 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
       </div>
 
       {/* Roster Modal */}
-      {showAddModal && (
-        <div className="modal-overlay">
-          <div className="modal-content animate-in">
-            <div className="modal-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <h3 className="font-bold text-xl">Add to PC Box — Regulation M-C Roster ({POKEMON_ROSTER.length})</h3>
-                  <p className="text-sm text-muted">Select a Pokémon from the official Regulation M-C Dex</p>
-                </div>
-                <div className="flex items-center gap-4">
-                  <div className="relative">
-                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-                    <input
-                      type="text"
-                      placeholder="Search name or type..."
-                      value={rosterSearchQuery}
-                      onChange={e => setRosterSearchQuery(e.target.value)}
-                      className="input-base pl-9 w-64"
-                    />
+      <AnimatePresence>
+        {showAddModal && (
+          <motion.div
+            key="boxes-add-modal"
+            className="modal-overlay"
+            style={{ animation: 'none' }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0.01 : 0.18 }}
+            onClick={() => setShowAddModal(false)}
+          >
+            <motion.div
+              className="modal-content"
+              style={{ animation: 'none' }}
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
+              transition={
+                reducedMotion
+                  ? { duration: 0.01 }
+                  : { type: 'spring', stiffness: 420, damping: 32, mass: 0.85 }
+              }
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <h3 className="font-bold text-xl">Add to PC Box — Regulation M-C Roster ({POKEMON_ROSTER.length})</h3>
+                    <p className="text-sm text-muted">Select a Pokémon from the official Regulation M-C Dex</p>
                   </div>
-                  <button className="btn-ghost" onClick={() => setShowAddModal(false)}>
-                    <X size={24} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Quick Filter Pills */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {ROSTER_FILTERS.map((f) => {
-                  const active = rosterFilter === f;
-                  return (
-                    <button
-                      key={f}
-                      type="button"
-                      onClick={() => setRosterFilter(f)}
-                      style={{
-                        padding: '4px 10px',
-                        borderRadius: '999px',
-                        fontSize: '11px',
-                        fontWeight: 800,
-                        background: active ? 'rgba(56, 189, 248, 0.22)' : 'rgba(255,255,255,0.06)',
-                        border: `1px solid ${active ? '#38bdf8' : 'rgba(255,255,255,0.12)'}`,
-                        color: active ? '#e0f2fe' : '#94a3b8',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {f === 'ALL' ? 'All' : f === 'MEGA' ? '✦ Mega Capable' : f}
+                  <div className="flex items-center gap-4">
+                    <div className="relative">
+                      <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+                      <input
+                        type="text"
+                        placeholder="Search name or type..."
+                        value={rosterSearchQuery}
+                        onChange={e => setRosterSearchQuery(e.target.value)}
+                        className="input-base pl-9 w-64"
+                      />
+                    </div>
+                    <button className="btn-ghost" onClick={() => setShowAddModal(false)}>
+                      <X size={24} />
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-            
-            <div className="modal-body box-grid p-2">
-              {POKEMON_ROSTER.filter(spec => {
-                if (rosterFilter === 'MEGA' && !spec.megaForm) return false;
-                if (rosterFilter !== 'ALL' && rosterFilter !== 'MEGA' && !spec.types.includes(rosterFilter as any)) return false;
-                if (!rosterSearchQuery.trim()) return true;
-                const q = rosterSearchQuery.toLowerCase();
-                return spec.name.toLowerCase().includes(q) || spec.types.some(t => t.toLowerCase().includes(q));
-              }).map(spec => (
-                <div key={spec.id} className="box-mon" onClick={() => handleAddFromRoster(spec.id)}>
-                  <img src={spec.spriteUrl} alt={spec.name} className="box-mon-sprite" />
-                  <span className="box-mon-name">{spec.name}</span>
-                  <div className="flex gap-1 mt-1 justify-center w-full">
-                    {spec.types.slice(0, 2).map(t => (
-                      <span key={t} className={`type-badge type-${t.toLowerCase()} text-[8px] px-1 py-0.5`}>{t}</span>
-                    ))}
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+
+                {/* Quick Filter Pills */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {ROSTER_FILTERS.map((f) => {
+                    const active = rosterFilter === f;
+                    return (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setRosterFilter(f)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          fontSize: '11px',
+                          fontWeight: 800,
+                          background: active ? 'rgba(56, 189, 248, 0.22)' : 'rgba(255,255,255,0.06)',
+                          border: `1px solid ${active ? '#38bdf8' : 'rgba(255,255,255,0.12)'}`,
+                          color: active ? '#e0f2fe' : '#94a3b8',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {f === 'ALL' ? 'All' : f === 'MEGA' ? '✦ Mega Capable' : f}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              
+              <div className="modal-body box-grid p-2">
+                {POKEMON_ROSTER.filter(spec => {
+                  if (rosterFilter === 'MEGA' && !spec.megaForm) return false;
+                  if (rosterFilter !== 'ALL' && rosterFilter !== 'MEGA' && !(spec.types as string[]).includes(rosterFilter)) return false;
+                  if (!rosterSearchQuery.trim()) return true;
+                  const q = rosterSearchQuery.toLowerCase();
+                  return spec.name.toLowerCase().includes(q) || spec.types.some(t => t.toLowerCase().includes(q));
+                }).map(spec => (
+                  <div key={spec.id} className="box-mon" onClick={() => handleAddFromRoster(spec.id)}>
+                    <img src={spec.spriteUrl} alt={spec.name} className="box-mon-sprite" />
+                    <span className="box-mon-name">{spec.name}</span>
+                    <div className="flex gap-1 mt-1 justify-center w-full">
+                      {spec.types.slice(0, 2).map(t => (
+                        <span key={t} className={`type-badge type-${t.toLowerCase()} text-[8px] px-1 py-0.5`}>{t}</span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Showdown Import / Export Modal */}
-      {showShowdownModal && (
-        <div className="modal-overlay">
-          <div className="modal-content animate-in max-w-2xl w-full">
+      <AnimatePresence>
+        {showShowdownModal && (
+          <motion.div
+            key="boxes-showdown-modal"
+            className="modal-overlay"
+            style={{ animation: 'none' }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0.01 : 0.18 }}
+            onClick={() => setShowShowdownModal(false)}
+          >
+            <motion.div
+              className="modal-content max-w-2xl w-full"
+              style={{ animation: 'none' }}
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
+              transition={
+                reducedMotion
+                  ? { duration: 0.01 }
+                  : { type: 'spring', stiffness: 420, damping: 32, mass: 0.85 }
+              }
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="modal-header">
               <div className="flex items-center gap-3">
                 <FileText size={22} className="text-primary" />
@@ -938,9 +1306,10 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                 </>
               )}
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 };

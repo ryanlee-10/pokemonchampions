@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import type { BattleFormat, CustomPokemon, Move, PokemonSpecies, ActivePokemonState, StatBlock } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { MOVES_DATABASE } from '../data/moves';
@@ -6,6 +7,7 @@ import { HELD_ITEMS } from '../data/items';
 import { NATURES } from '../data/natures';
 import { calculateAllStats } from '../engine/statCalc';
 import { calculateDamageSpread, type CalcFieldConditions, type DamageSpreadResult } from '../engine/damageCalc';
+import { useAppStore } from '../app/store';
 import {
   Calculator,
   Swords,
@@ -66,7 +68,9 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
   );
   const [attackerAbility, setAttackerAbility] = useState<string>('Rough Skin');
   const [attackerAtkStage, setAttackerAtkStage] = useState<number>(0);
+  const [attackerDefStage, setAttackerDefStage] = useState<number>(0);
   const [attackerSpAtkStage, setAttackerSpAtkStage] = useState<number>(0);
+  const [attackerSpDefStage, setAttackerSpDefStage] = useState<number>(0);
   const [attackerStatus, setAttackerStatus] = useState<string>('None');
   const [attackerEvs, setAttackerEvs] = useState<StatBlock>({
     hp: 2,
@@ -93,7 +97,9 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
   const [defenderItem, setDefenderItem] = useState<string>('none');
   const [defenderNature, setDefenderNature] = useState<string>('Careful');
   const [defenderAbility, setDefenderAbility] = useState<string>('Intimidate');
+  const [defenderAtkStage, setDefenderAtkStage] = useState<number>(0);
   const [defenderDefStage, setDefenderDefStage] = useState<number>(0);
+  const [defenderSpAtkStage, setDefenderSpAtkStage] = useState<number>(0);
   const [defenderSpDefStage, setDefenderSpDefStage] = useState<number>(0);
   const [defenderStatus, setDefenderStatus] = useState<string>('None');
   const [defenderEvs, setDefenderEvs] = useState<StatBlock>({
@@ -112,6 +118,11 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
     spDef: 31,
     speed: 31
   });
+  const [swapCount, setSwapCount] = useState<number>(0);
+
+  const prefersReducedMotion = useReducedMotion();
+  const settingReducedMotion = useAppStore((s) => s.settings.reducedMotion);
+  const reducedMotion = Boolean(prefersReducedMotion || settingReducedMotion);
 
   // Multi-defender selection state
   const [multiDefenderIds, setMultiDefenderIds] = useState<string[]>(META_DEFENDER_IDS);
@@ -171,9 +182,9 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
       status: attackerStatus === 'Burn' ? 'Burn' : attackerStatus === 'Paralysis' ? 'Paralysis' : undefined,
       statStages: {
         attack: attackerAtkStage,
-        defense: 0,
+        defense: attackerDefStage,
         spAtk: attackerSpAtkStage,
-        spDef: 0,
+        spDef: attackerSpDefStage,
         speed: 0,
         accuracy: 0,
         evasion: 0
@@ -181,7 +192,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
       moves: [],
       isFainted: false
     };
-  }, [attackerSpecies, attackerItem, attackerNature, attackerAbility, attackerAtkStage, attackerSpAtkStage, attackerStatus, attackerEvs, attackerIvs]);
+  }, [attackerSpecies, attackerItem, attackerNature, attackerAbility, attackerAtkStage, attackerDefStage, attackerSpAtkStage, attackerSpDefStage, attackerStatus, attackerEvs, attackerIvs]);
 
   // Construct active defender
   const defenderActiveState = useMemo<ActivePokemonState>(() => {
@@ -208,9 +219,9 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
       currentHp: maxStats.hp,
       status: defenderStatus === 'Burn' ? 'Burn' : defenderStatus === 'Paralysis' ? 'Paralysis' : undefined,
       statStages: {
-        attack: 0,
+        attack: defenderAtkStage,
         defense: defenderDefStage,
-        spAtk: 0,
+        spAtk: defenderSpAtkStage,
         spDef: defenderSpDefStage,
         speed: 0,
         accuracy: 0,
@@ -219,7 +230,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
       moves: [],
       isFainted: false
     };
-  }, [defenderSpecies, defenderItem, defenderNature, defenderAbility, defenderDefStage, defenderSpDefStage, defenderStatus, defenderEvs, defenderIvs]);
+  }, [defenderSpecies, defenderItem, defenderNature, defenderAbility, defenderAtkStage, defenderDefStage, defenderSpAtkStage, defenderSpDefStage, defenderStatus, defenderEvs, defenderIvs]);
 
   // Active Move
   const activeMove = useMemo<Move>(() => {
@@ -307,25 +318,45 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
     });
   };
 
-  // Swap attacker and defender
+  // Swap attacker and defender (species, item, ability, nature, EVs/SP, IVs, status, and stat boosts)
   const handleSwapPokemon = () => {
     const prevAttackerId = attackerSpeciesId;
     const prevAttackerItem = attackerItem;
     const prevAttackerNature = attackerNature;
     const prevAttackerAbility = attackerAbility;
     const prevAttackerEvs = attackerEvs;
+    const prevAttackerIvs = attackerIvs;
+    const prevAttackerStatus = attackerStatus;
+    const prevAttackerAtkStage = attackerAtkStage;
+    const prevAttackerDefStage = attackerDefStage;
+    const prevAttackerSpAtkStage = attackerSpAtkStage;
+    const prevAttackerSpDefStage = attackerSpDefStage;
 
     setAttackerSpeciesId(defenderSpeciesId);
     setAttackerItem(defenderItem);
     setAttackerNature(defenderNature);
     setAttackerAbility(defenderAbility);
     setAttackerEvs(defenderEvs);
+    setAttackerIvs(defenderIvs);
+    setAttackerStatus(defenderStatus);
+    setAttackerAtkStage(defenderAtkStage);
+    setAttackerDefStage(defenderDefStage);
+    setAttackerSpAtkStage(defenderSpAtkStage);
+    setAttackerSpDefStage(defenderSpDefStage);
 
     setDefenderSpeciesId(prevAttackerId);
     setDefenderItem(prevAttackerItem);
     setDefenderNature(prevAttackerNature);
     setDefenderAbility(prevAttackerAbility);
     setDefenderEvs(prevAttackerEvs);
+    setDefenderIvs(prevAttackerIvs);
+    setDefenderStatus(prevAttackerStatus);
+    setDefenderAtkStage(prevAttackerAtkStage);
+    setDefenderDefStage(prevAttackerDefStage);
+    setDefenderSpAtkStage(prevAttackerSpAtkStage);
+    setDefenderSpDefStage(prevAttackerSpDefStage);
+
+    setSwapCount((c) => c + 1);
 
     const newSpec = POKEMON_ROSTER.find((s) => s.id === defenderSpeciesId);
     if (newSpec && newSpec.learnset.length > 0) {
@@ -352,12 +383,51 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
     return { bg: 'rgba(239, 68, 68, 0.25)', border: '#ef4444', text: '#f87171' };
   };
 
-  // Remaining HP after damage
+  // Remaining HP after damage & 16-Roll Damage Gauge metrics
   const defMaxHp = defenderActiveState.maxStats.hp;
   const remMinHp = Math.max(0, defMaxHp - singleCalcResult.maxDamage);
   const remMaxHp = Math.max(0, defMaxHp - singleCalcResult.minDamage);
   const remMinPct = Number(((remMinHp / defMaxHp) * 100).toFixed(1));
   const remMaxPct = Number(((remMaxHp / defMaxHp) * 100).toFixed(1));
+
+  const minDamagePctClamped = Math.max(0, Math.min(100, singleCalcResult.minPercent));
+  const maxDamagePctClamped = Math.max(0, Math.min(100, singleCalcResult.maxPercent));
+  const damageSpreadWidthPct = Math.max(0, maxDamagePctClamped - minDamagePctClamped);
+  const koRollCount = singleCalcResult.rolls.filter((r) => r >= defMaxHp).length;
+  const gaugeTransition = reducedMotion
+    ? { duration: 0.01 }
+    : { type: 'spring' as const, stiffness: 280, damping: 28, mass: 0.75 };
+
+  const damageGaugeTheme =
+    singleCalcResult.maxPercent >= 100
+      ? {
+          tierLabel: koRollCount === 16 ? 'OHKO Guaranteed (16/16)' : `OHKO Range (${koRollCount}/16)`,
+          solidBg: 'linear-gradient(90deg, #dc2626 0%, #f43f5e 100%)',
+          spreadBg: 'repeating-linear-gradient(135deg, rgba(251, 113, 133, 0.72), rgba(251, 113, 133, 0.72) 5px, rgba(225, 29, 72, 0.45) 5px, rgba(225, 29, 72, 0.45) 10px)',
+          glow: '0 0 14px rgba(244, 63, 94, 0.55)',
+          pillBg: 'rgba(244, 63, 94, 0.18)',
+          pillBorder: 'rgba(244, 63, 94, 0.48)',
+          pillText: '#fda4af',
+        }
+      : singleCalcResult.maxPercent >= 50
+        ? {
+            tierLabel: singleCalcResult.minPercent >= 50 ? '2HKO Guaranteed' : '2HKO Threshold',
+            solidBg: 'linear-gradient(90deg, #d97706 0%, #f59e0b 100%)',
+            spreadBg: 'repeating-linear-gradient(135deg, rgba(251, 191, 36, 0.7), rgba(251, 191, 36, 0.7) 5px, rgba(217, 119, 6, 0.42) 5px, rgba(217, 119, 6, 0.42) 10px)',
+            glow: '0 0 14px rgba(245, 158, 11, 0.45)',
+            pillBg: 'rgba(245, 158, 11, 0.18)',
+            pillBorder: 'rgba(245, 158, 11, 0.45)',
+            pillText: '#fcd34d',
+          }
+        : {
+            tierLabel: singleCalcResult.maxDamage === 0 ? 'No Damage' : '3HKO+ Range',
+            solidBg: 'linear-gradient(90deg, #059669 0%, #10b981 100%)',
+            spreadBg: 'repeating-linear-gradient(135deg, rgba(52, 211, 153, 0.68), rgba(52, 211, 153, 0.68) 5px, rgba(5, 150, 105, 0.4) 5px, rgba(5, 150, 105, 0.4) 10px)',
+            glow: '0 0 14px rgba(16, 185, 129, 0.4)',
+            pillBg: 'rgba(16, 185, 129, 0.16)',
+            pillBorder: 'rgba(16, 185, 129, 0.42)',
+            pillText: '#6ee7b7',
+          };
 
   return (
     <div className="battle-calc-container animate-in w-full max-w-7xl mx-auto space-y-4 p-4">
@@ -394,14 +464,23 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
           </div>
 
           <button
-            className="btn-secondary text-xs px-2.5 py-1.5 font-bold flex items-center gap-1 text-slate-300"
+            type="button"
+            className="btn-secondary text-xs px-3 py-1.5 font-bold flex items-center gap-1.5 text-sky-200"
             onClick={handleSwapPokemon}
-            title="Swap Attacker and Defender"
+            title="Swap species, item, ability, nature, SP, IVs, status, and stat boosts between Attacker and Defender"
           >
-            <ArrowLeftRight size={14} /> Swap Sides
+            <motion.span
+              animate={{ rotate: swapCount * 180 }}
+              transition={reducedMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 420, damping: 24 }}
+              style={{ display: 'inline-flex', alignItems: 'center' }}
+            >
+              <ArrowLeftRight size={14} />
+            </motion.span>
+            Swap Attacker ↔ Defender
           </button>
 
           <button
+            type="button"
             className="btn-secondary text-xs px-3 py-1.5 font-bold"
             onClick={() => setFormat(format === 'Doubles' ? 'Singles' : 'Doubles')}
           >
@@ -423,22 +502,22 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
               <h3 className="font-black text-lg text-white mt-0.5">
                 {attackerSpecies.name}’s {activeMove.name}
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-400 mt-0.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
                 vs. {defenderSpecies.name} ({defenderEvs.hp} HP / {defenderEvs.defense} Def / {defenderEvs.spDef} SpD SP)
               </p>
             </div>
 
-            {/* Massive Numbers Display */}
-            <div className="text-center py-2 bg-slate-950/70 rounded-2xl border border-glass space-y-1 shadow-inner">
-              <div className="text-3xl font-black text-white tracking-wide">
+            {/* Massive Numbers Display + Live Animated 16-Roll Damage Gauge Bar */}
+            <div className="text-center py-3 px-4 bg-slate-950/70 rounded-2xl border border-glass space-y-2 shadow-inner">
+              <div className="text-3xl font-black text-white tracking-wide" style={{ fontVariantNumeric: 'tabular-nums' }}>
                 {singleCalcResult.minDamage} – {singleCalcResult.maxDamage}
               </div>
-              <div className="text-lg font-extrabold text-sky-400">
-                ({singleCalcResult.minPercent}% – {singleCalcResult.maxPercent}%)
+              <div className="text-lg font-extrabold text-sky-400" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                ({singleCalcResult.minPercent.toFixed(1)}% – {singleCalcResult.maxPercent.toFixed(1)}%)
               </div>
 
               {/* KO Verdict Badge */}
-              <div className="pt-2">
+              <div className="pt-1">
                 <span
                   style={{
                     display: 'inline-block',
@@ -446,11 +525,136 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                     borderRadius: '9999px',
                     fontSize: '0.85rem',
                     fontWeight: 900,
-                    ...getVerdictBadgeStyle(singleCalcResult.koVerdict)
+                    background: getVerdictBadgeStyle(singleCalcResult.koVerdict).bg,
+                    border: `1px solid ${getVerdictBadgeStyle(singleCalcResult.koVerdict).border}`,
+                    color: getVerdictBadgeStyle(singleCalcResult.koVerdict).text,
                   }}
                 >
                   {singleCalcResult.koVerdict}
                 </span>
+              </div>
+
+              {/* Live Animated 16-Roll Damage Gauge Bar */}
+              <div
+                style={{
+                  marginTop: '12px',
+                  padding: '10px 12px',
+                  borderRadius: '12px',
+                  background: 'rgba(15, 23, 42, 0.72)',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  textAlign: 'left',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '7px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                    <span style={{ fontSize: '11px', fontWeight: 800, color: '#cbd5e1', letterSpacing: '0.03em' }}>
+                      16-Roll Damage Gauge
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        padding: '1.5px 8px',
+                        borderRadius: '999px',
+                        background: damageGaugeTheme.pillBg,
+                        border: `1px solid ${damageGaugeTheme.pillBorder}`,
+                        color: damageGaugeTheme.pillText,
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {damageGaugeTheme.tierLabel}
+                    </span>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      color: damageGaugeTheme.pillText,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {singleCalcResult.minPercent.toFixed(1)}% – {singleCalcResult.maxPercent.toFixed(1)}%
+                  </span>
+                </div>
+
+                {/* Gauge Track (0% -> 100% HP) */}
+                <div
+                  style={{
+                    position: 'relative',
+                    height: '16px',
+                    borderRadius: '999px',
+                    background: 'rgba(2, 6, 23, 0.85)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    overflow: 'hidden',
+                    boxShadow: 'inset 0 2px 4px rgba(0, 0, 0, 0.5)',
+                  }}
+                >
+                  {/* 50% 2HKO threshold line */}
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      left: '50%',
+                      top: 0,
+                      bottom: 0,
+                      width: '1px',
+                      background: 'rgba(255, 255, 255, 0.24)',
+                      zIndex: 3,
+                    }}
+                  />
+
+                  {/* Minimum Guaranteed Damage Fill */}
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${minDamagePctClamped}%` }}
+                    transition={gaugeTransition}
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      background: damageGaugeTheme.solidBg,
+                      boxShadow: minDamagePctClamped > 0 ? damageGaugeTheme.glow : 'none',
+                      zIndex: 1,
+                    }}
+                  />
+
+                  {/* 16-Roll Min-to-Max Variance Band */}
+                  <motion.div
+                    initial={false}
+                    animate={{
+                      left: `${minDamagePctClamped}%`,
+                      width: `${damageSpreadWidthPct}%`,
+                    }}
+                    transition={gaugeTransition}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      bottom: 0,
+                      background: damageGaugeTheme.spreadBg,
+                      borderLeft: damageSpreadWidthPct > 0.5 ? '1px solid rgba(255, 255, 255, 0.55)' : 'none',
+                      borderRight: damageSpreadWidthPct > 0.5 ? '1px solid rgba(255, 255, 255, 0.7)' : 'none',
+                      zIndex: 2,
+                    }}
+                  />
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginTop: '5px',
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    color: '#94a3b8',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  <span>0%</span>
+                  <span>50% (2HKO)</span>
+                  <span>100% (OHKO)</span>
+                </div>
               </div>
             </div>
 
@@ -458,29 +662,34 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
             <div className="space-y-1.5 bg-slate-950/50 p-3 rounded-xl border border-glass">
               <div className="flex justify-between items-center text-xs mb-1">
                 <span className="font-bold text-slate-300">Defender HP Impact:</span>
-                <span className="font-mono text-slate-400 font-bold">{defMaxHp} Max HP</span>
+                <span className="font-mono text-slate-400 font-bold" style={{ fontVariantNumeric: 'tabular-nums' }}>{defMaxHp} Max HP</span>
               </div>
 
-              {/* Advanced HP Bar with Custom CSS */}
+              {/* Advanced HP Bar with Motion-driven Smooth Glide */}
               <div className="damage-bar-track relative">
-                {/* Remaining Min Bar */}
-                <div
+                {/* Remaining Max Bar */}
+                <motion.div
+                  initial={false}
+                  animate={{ width: `${Math.max(0, Math.min(100, remMaxPct))}%` }}
+                  transition={gaugeTransition}
                   className={`damage-bar-fill ${remMaxPct <= 0 ? 'bg-slate-700' : remMaxPct < 25 ? 'ohko' : remMaxPct < 50 ? 'high' : 'low'}`}
-                  style={{ width: `${Math.max(0, Math.min(100, remMaxPct))}%` }}
+                  style={{ transition: 'none' }}
                 />
                 {/* Damage Chunk Highlight */}
-                <div
-                  className="absolute top-0 bottom-0 bg-rose-500/80 shadow-[0_0_10px_rgba(244,63,94,0.8)] border-l border-white/40"
-                  style={{
+                <motion.div
+                  initial={false}
+                  animate={{
                     left: `${Math.max(0, Math.min(100, remMinPct))}%`,
                     width: `${Math.max(0, Math.min(100, remMaxPct - remMinPct))}%`
                   }}
+                  transition={gaugeTransition}
+                  className="absolute top-0 bottom-0 bg-rose-500/80 shadow-[0_0_10px_rgba(244,63,94,0.8)] border-l border-white/40"
                 />
               </div>
 
               <div className="flex justify-between items-center text-[11px] text-slate-300 font-medium">
                 <span>Remaining after hit:</span>
-                <span className="font-mono font-bold text-amber-300">
+                <span className="font-mono font-bold text-amber-300" style={{ fontVariantNumeric: 'tabular-nums' }}>
                   {remMinHp} – {remMaxHp} HP ({remMinPct}% – {remMaxPct}%)
                 </span>
               </div>
@@ -498,6 +707,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                   return (
                     <div
                       key={idx}
+                      style={{ fontVariantNumeric: 'tabular-nums' }}
                       className={`text-center py-1 rounded text-xs font-mono font-extrabold border transition-all ${
                         isKo
                           ? 'bg-emerald-950/70 border-emerald-500 text-emerald-300 shadow-sm'
@@ -739,11 +949,11 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
             {/* Stat Stage Boosts */}
             <div className="bg-slate-950/60 p-2.5 rounded-xl border border-glass space-y-2">
               <span className="text-[11px] font-bold text-slate-300 block">Attacker Stat Boosts:</span>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2">
                 <div>
                   <div className="flex justify-between text-[11px] mb-1">
                     <span className="text-slate-400">Atk Stage</span>
-                    <span className={`font-bold ${attackerAtkStage > 0 ? 'text-emerald-400' : attackerAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${attackerAtkStage > 0 ? 'text-emerald-400' : attackerAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
                       {attackerAtkStage > 0 ? `+${attackerAtkStage}` : attackerAtkStage}
                     </span>
                   </div>
@@ -760,7 +970,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                 <div>
                   <div className="flex justify-between text-[11px] mb-1">
                     <span className="text-slate-400">SpA Stage</span>
-                    <span className={`font-bold ${attackerSpAtkStage > 0 ? 'text-emerald-400' : attackerSpAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${attackerSpAtkStage > 0 ? 'text-emerald-400' : attackerSpAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
                       {attackerSpAtkStage > 0 ? `+${attackerSpAtkStage}` : attackerSpAtkStage}
                     </span>
                   </div>
@@ -770,6 +980,40 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                     max={6}
                     value={attackerSpAtkStage}
                     onChange={(e) => setAttackerSpAtkStage(Number(e.target.value))}
+                    className="calc-slider"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-slate-400">Def Stage</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${attackerDefStage > 0 ? 'text-emerald-400' : attackerDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+                      {attackerDefStage > 0 ? `+${attackerDefStage}` : attackerDefStage}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-6}
+                    max={6}
+                    value={attackerDefStage}
+                    onChange={(e) => setAttackerDefStage(Number(e.target.value))}
+                    className="calc-slider"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-slate-400">SpD Stage</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${attackerSpDefStage > 0 ? 'text-emerald-400' : attackerSpDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+                      {attackerSpDefStage > 0 ? `+${attackerSpDefStage}` : attackerSpDefStage}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-6}
+                    max={6}
+                    value={attackerSpDefStage}
+                    onChange={(e) => setAttackerSpDefStage(Number(e.target.value))}
                     className="calc-slider"
                   />
                 </div>
@@ -1055,11 +1299,45 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
             {/* Defender Stat Stages */}
             <div className="bg-slate-950/60 p-2.5 rounded-xl border border-glass space-y-2">
               <span className="text-[11px] font-bold text-slate-300 block">Defender Stat Boosts:</span>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-slate-400">Atk Stage</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${defenderAtkStage > 0 ? 'text-emerald-400' : defenderAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+                      {defenderAtkStage > 0 ? `+${defenderAtkStage}` : defenderAtkStage}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-6}
+                    max={6}
+                    value={defenderAtkStage}
+                    onChange={(e) => setDefenderAtkStage(Number(e.target.value))}
+                    className="calc-slider"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-slate-400">SpA Stage</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${defenderSpAtkStage > 0 ? 'text-emerald-400' : defenderSpAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+                      {defenderSpAtkStage > 0 ? `+${defenderSpAtkStage}` : defenderSpAtkStage}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-6}
+                    max={6}
+                    value={defenderSpAtkStage}
+                    onChange={(e) => setDefenderSpAtkStage(Number(e.target.value))}
+                    className="calc-slider"
+                  />
+                </div>
+
                 <div>
                   <div className="flex justify-between text-[11px] mb-1">
                     <span className="text-slate-400">Def Stage</span>
-                    <span className={`font-bold ${defenderDefStage > 0 ? 'text-emerald-400' : defenderDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${defenderDefStage > 0 ? 'text-emerald-400' : defenderDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
                       {defenderDefStage > 0 ? `+${defenderDefStage}` : defenderDefStage}
                     </span>
                   </div>
@@ -1076,7 +1354,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                 <div>
                   <div className="flex justify-between text-[11px] mb-1">
                     <span className="text-slate-400">SpD Stage</span>
-                    <span className={`font-bold ${defenderSpDefStage > 0 ? 'text-emerald-400' : defenderSpDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${defenderSpDefStage > 0 ? 'text-emerald-400' : defenderSpDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
                       {defenderSpDefStage > 0 ? `+${defenderSpDefStage}` : defenderSpDefStage}
                     </span>
                   </div>

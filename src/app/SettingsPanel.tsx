@@ -1,9 +1,17 @@
-import React, { useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Play } from 'lucide-react';
 import { useAppStore, SETTING_PRESETS } from './store';
 import type { IntroMode, Settings } from './store';
 import { Slider, Toggle, Segmented } from './controls';
+import { playSfx } from '../audio/sfx';
+import {
+  GLIDE_TRANSITION,
+  INSTANT_TRANSITION,
+  MODAL_BACKDROP,
+  MODAL_PANEL,
+  SNAP_SPRING,
+} from '../motion/presets';
 
 type Page = 'Audio' | 'Graphics' | 'Gameplay';
 const PAGES: Page[] = ['Audio', 'Graphics', 'Gameplay'];
@@ -35,37 +43,80 @@ export const SettingsPanel: React.FC = () => {
   const setSetting = useAppStore((s) => s.setSetting);
   const loadPreset = useAppStore((s) => s.loadPreset);
   const triggerReplayIntro = useAppStore((s) => s.triggerReplayIntro);
+  const osReduced = useReducedMotion();
+  const reduced = Boolean(osReduced || settings.reducedMotion);
   const [page, setPage] = useState<Page>('Audio');
   const [preset, setPreset] = useState('Default');
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, setOpen]);
 
   const set = <K extends keyof Settings>(k: K) => (v: Settings[K]) => setSetting(k, v);
 
   return (
     <AnimatePresence>
       {open && (
-        <motion.div className="settings-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-          <div className="settings-scrim" onClick={() => setOpen(false)} />
+        <div className="settings-overlay" role="dialog" aria-modal="true" aria-label="Settings">
+          <motion.div
+            className="settings-scrim"
+            variants={reduced ? undefined : MODAL_BACKDROP}
+            initial={reduced ? { opacity: 0 } : 'hidden'}
+            animate={reduced ? { opacity: 1 } : 'show'}
+            exit={reduced ? { opacity: 0 } : 'exit'}
+            transition={reduced ? INSTANT_TRANSITION : undefined}
+            onClick={() => setOpen(false)}
+          />
           <motion.section
             className="settings-shell"
-            initial={{ x: -40, opacity: 0, scale: 0.97 }}
-            animate={{ x: 0, opacity: 1, scale: 1 }}
-            exit={{ x: -40, opacity: 0, scale: 0.97 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+            variants={reduced ? undefined : MODAL_PANEL}
+            initial={reduced ? { opacity: 0 } : 'hidden'}
+            animate={reduced ? { opacity: 1 } : 'show'}
+            exit={reduced ? { opacity: 0 } : 'exit'}
+            transition={reduced ? INSTANT_TRANSITION : undefined}
           >
             <aside className="settings-side">
               <h2>Settings</h2>
               {PAGES.map((p) => (
-                <button key={p} className={`side-link ${p === page ? 'active' : ''}`} onClick={() => setPage(p)}>
-                  {p === page && <motion.span layoutId="set-pill" className="side-pill" transition={{ type: 'spring', stiffness: 480, damping: 36 }} />}
+                <button
+                  key={p}
+                  type="button"
+                  className={`side-link ${p === page ? 'active' : ''}`}
+                  onClick={() => {
+                    playSfx('select');
+                    setPage(p);
+                  }}
+                >
+                  {p === page && (
+                    <motion.span
+                      layoutId="set-pill"
+                      className="side-pill"
+                      transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
+                    />
+                  )}
                   <span>{p}</span>
                 </button>
               ))}
               <div className="preset-box">
                 <small>Preset</small>
-                <select value={preset} onChange={(e) => setPreset(e.target.value)}>
+                <select value={preset} onChange={(e) => setPreset(e.target.value)} aria-label="Settings preset">
                   {Object.keys(SETTING_PRESETS).map((n) => <option key={n}>{n}</option>)}
                 </select>
-                <button className="btn-secondary" onClick={() => loadPreset(preset)}>Load Preset</button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    playSfx('select');
+                    loadPreset(preset);
+                  }}
+                >
+                  Load Preset
+                </button>
               </div>
             </aside>
 
@@ -73,10 +124,10 @@ export const SettingsPanel: React.FC = () => {
               <AnimatePresence mode="wait">
                 <motion.div
                   key={page}
-                  initial={{ opacity: 0, y: 12 }}
+                  initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.18 }}
+                  exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                  transition={reduced ? INSTANT_TRANSITION : GLIDE_TRANSITION}
                 >
                   <h3>{page}</h3>
                   {page === 'Audio' && (
@@ -104,7 +155,10 @@ export const SettingsPanel: React.FC = () => {
                         <button
                           type="button"
                           className="btn-primary"
-                          onClick={triggerReplayIntro}
+                          onClick={() => {
+                            playSfx('select');
+                            triggerReplayIntro();
+                          }}
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -131,9 +185,19 @@ export const SettingsPanel: React.FC = () => {
                 </motion.div>
               </AnimatePresence>
             </div>
-            <button className="settings-close" onClick={() => setOpen(false)} aria-label="Close settings">✕</button>
+            <button
+              type="button"
+              className="settings-close"
+              onClick={() => {
+                playSfx('select');
+                setOpen(false);
+              }}
+              aria-label="Close settings"
+            >
+              ✕
+            </button>
           </motion.section>
-        </motion.div>
+        </div>
       )}
     </AnimatePresence>
   );

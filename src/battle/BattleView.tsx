@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft, Info, Flag, Settings, ScrollText } from 'lucide-react';
 import '../styles/battleview.css';
 import type { ActivePokemonState, BattleAction, BattleFieldConditions, Move } from '../types/pokemon';
@@ -93,6 +94,9 @@ const URGENT_AT = 10;
 
 type Panel = 'MAIN' | 'FIGHT' | 'POKEMON';
 
+const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
+
 const SHORT_STAT: Record<string, string> = {
   attack: 'Atk',
   defense: 'Def',
@@ -103,17 +107,26 @@ const SHORT_STAT: Record<string, string> = {
   evasion: 'Eva',
 };
 
-const renderStatStagePills = (mon: ActivePokemonState) => {
-  if (!mon.statStages) return null;
-  const entries = Object.entries(mon.statStages).filter(([, v]) => v !== 0);
-  if (entries.length === 0) return null;
+const StatStagePills: React.FC<{ mon: ActivePokemonState; reducedMotion: boolean }> = ({ mon, reducedMotion }) => {
+  const entries = mon.statStages
+    ? Object.entries(mon.statStages).filter(([, v]) => v !== 0)
+    : [];
   return (
     <div className="bv-plate-stages">
-      {entries.map(([k, v]) => (
-        <span key={k} className={`bv-stage-chip ${v > 0 ? 'up' : 'down'}`}>
-          {v > 0 ? `+${v}` : v} {SHORT_STAT[k] || k}
-        </span>
-      ))}
+      <AnimatePresence initial={false}>
+        {entries.map(([k, v]) => (
+          <motion.span
+            key={k}
+            className={`bv-stage-chip ${v > 0 ? 'up' : 'down'}`}
+            initial={reducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.72 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
+            transition={reducedMotion ? { duration: 0.01 } : SNAP_SPRING}
+          >
+            {v > 0 ? `+${v}` : v} {SHORT_STAT[k] || k}
+          </motion.span>
+        ))}
+      </AnimatePresence>
     </div>
   );
 };
@@ -245,6 +258,8 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
   const [timeLeft, setTimeLeft] = useState(MOVE_TIME);
 
   const settings = useAppStore((s) => s.settings);
+  const prefersReducedMotion = useReducedMotion();
+  const reducedMotion = settings.reducedMotion || Boolean(prefersReducedMotion);
   const arenaThemeSetting = settings.arenaTheme || 'Random';
   const effectiveTheme = arenaThemeSetting === 'Random' ? getDeterministicArena(roomId || 'champion') : arenaThemeSetting;
   const currentArena = ARENA_THEMES[effectiveTheme] || ARENA_THEMES['Cyber Arena'];
@@ -1036,7 +1051,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                     </div>
                     <span className="bv-hp-pct">{pct}<small>%</small></span>
                   </div>
-                  {renderStatStagePills(mon)}
+                  <StatStagePills mon={mon} reducedMotion={reducedMotion} />
                 </div>
               </div>
             );
@@ -1127,7 +1142,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                     <span className="bv-hp-pct">{pct}<small>%</small></span>
                   </div>
                   <div className="bv-plate-bottom-row">
-                    {renderStatStagePills(mon) || <span />}
+                    <StatStagePills mon={mon} reducedMotion={reducedMotion} />
                     <div className="bv-hp-num"><b>{mon.currentHp}</b><span> / {mon.maxStats.hp}</span></div>
                   </div>
                 </div>
@@ -1200,158 +1215,203 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
       {/* ---------- Command Area (Bottom Right) ---------- */}
       {canChoose && currentActorPkmn && (
         <div className="bv-commands">
-          {panel === 'MAIN' && (
-            <div className="bv-main-panel">
-              <div className="bv-cmd-top-row">
-                {actorMegaForm && (
-                  <button onClick={() => { playSfx('select'); onToggleMega(); }} className={`bv-mega-badge ${isMegaChecked ? 'on' : ''}`}>
-                    <span className="bv-mega-icon">🧬</span>
-                    <span>{isMegaChecked ? `Mega Ready (${actorMegaForm.megaName})` : 'Mega Evolve'}</span>
-                  </button>
-                )}
-                {selectedActorIndex > 0 && (
-                  <button onClick={onUndoAction} className="bv-back-pill">
-                    <ArrowLeft size={14} /> Back
-                  </button>
-                )}
-              </div>
-              <div className="bv-cmd-bar">
-                <button className="bv-action-btn bv-act-fight" onClick={() => { playSfx('select'); setPanel('FIGHT'); }}>
-                  <div className="bv-act-icon-wrap">
-                    <FightGlyph />
-                  </div>
-                  <div className="bv-act-label">
-                    <span className="bv-act-title">FIGHT</span>
-                    <span className="bv-act-sub">4 Moves</span>
-                  </div>
-                </button>
-                <button className="bv-action-btn bv-act-poke" onClick={() => { playSfx('select'); setPanel('POKEMON'); }}>
-                  <div className="bv-act-icon-wrap">
-                    <PokeballIcon size={34} />
-                  </div>
-                  <div className="bv-act-label">
-                    <span className="bv-act-title">POKÉMON</span>
-                    <span className="bv-act-sub">Switch</span>
-                  </div>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {panel === 'FIGHT' && (
-            <div className="bv-moves-panel">
-              <div className="bv-moves-header">
-                <span className="bv-moves-title">Choose Attack</span>
+          <AnimatePresence mode="wait" initial={false}>
+            {panel === 'MAIN' && (
+              <motion.div
+                key="panel-main"
+                className="bv-main-panel"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.985 }}
+                transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+              >
                 <div className="bv-cmd-top-row">
                   {actorMegaForm && (
-                    <button onClick={() => { playSfx('select'); onToggleMega(); }} className={`bv-mega-badge ${isMegaChecked ? 'on' : ''}`}>
-                      <span className="bv-mega-icon">🧬</span>
-                      <span>{isMegaChecked ? 'Mega ON' : 'Mega'}</span>
+                    <button
+                      type="button"
+                      aria-pressed={isMegaChecked}
+                      onClick={() => { playSfx('select'); onToggleMega(); }}
+                      className={`bv-mega-badge ${isMegaChecked ? 'on' : ''}`}
+                    >
+                      <span className="bv-mega-orb" aria-hidden>
+                        <span className="bv-mega-orb-ring" />
+                        <span className="bv-mega-icon">🧬</span>
+                      </span>
+                      <span>{isMegaChecked ? `Mega Ready (${actorMegaForm.megaName})` : 'Mega Evolve'}</span>
                     </button>
                   )}
-                  <button className="bv-moves-close" onClick={() => setPanel('MAIN')}>
-                    <ArrowLeft size={14} /> Back
+                  {selectedActorIndex > 0 && (
+                    <button type="button" onClick={onUndoAction} className="bv-back-pill">
+                      <ArrowLeft size={14} /> Back
+                    </button>
+                  )}
+                </div>
+                <div className="bv-cmd-bar">
+                  <button type="button" className="bv-action-btn bv-act-fight" onClick={() => { playSfx('select'); setPanel('FIGHT'); }}>
+                    <div className="bv-act-icon-wrap">
+                      <FightGlyph />
+                    </div>
+                    <div className="bv-act-label">
+                      <span className="bv-act-title">FIGHT</span>
+                      <span className="bv-act-sub">4 Moves</span>
+                    </div>
+                  </button>
+                  <button type="button" className="bv-action-btn bv-act-poke" onClick={() => { playSfx('select'); setPanel('POKEMON'); }}>
+                    <div className="bv-act-icon-wrap">
+                      <PokeballIcon size={34} />
+                    </div>
+                    <div className="bv-act-label">
+                      <span className="bv-act-title">POKÉMON</span>
+                      <span className="bv-act-sub">Switch</span>
+                    </div>
                   </button>
                 </div>
-              </div>
-              <div className="bv-moves-grid">
-                {currentActorPkmn.moves
-                  .filter((item, idx, arr) => arr.findIndex((x) => x.move.id === item.move.id) === idx)
-                  .slice(0, 4)
-                  .map(({ move, currentPp }, mIdx) => {
-                    const ppPct = Math.round((currentPp / move.maxPp) * 100);
-                    const catIcon = move.category === 'Physical' ? 'PHYS' : move.category === 'Special' ? 'SPEC' : 'STAT';
-                    const effTag = getMoveCardEffectivenessTag(move);
-                    return (
+              </motion.div>
+            )}
+
+            {panel === 'FIGHT' && (
+              <motion.div
+                key="panel-fight"
+                className="bv-moves-panel"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.985 }}
+                transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+              >
+                <div className="bv-moves-header">
+                  <span className="bv-moves-title">Choose Attack</span>
+                  <div className="bv-cmd-top-row">
+                    {actorMegaForm && (
                       <button
-                        key={move.id}
-                        className={`bv-move-card ${currentPp <= 0 ? 'no-pp' : ''}`}
-                        disabled={currentPp <= 0}
-                        onClick={() => onSelectMove(move)}
-                        style={{ ['--tc' as string]: TYPE_COLORS[move.type] || '#888' }}
+                        type="button"
+                        aria-pressed={isMegaChecked}
+                        onClick={() => { playSfx('select'); onToggleMega(); }}
+                        className={`bv-mega-badge ${isMegaChecked ? 'on' : ''}`}
                       >
-                        <div className="bv-move-card-top">
-                          <div className="bv-move-type-group">
-                            <span className="bv-key-hint">{mIdx + 1}</span>
-                            <TypeBadge type={move.type} size={20} />
-                          </div>
-                          <div className="bv-move-pills-right">
-                            {effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>}
-                            <span className={`bv-cat-pill ${move.category.toLowerCase()}`}>{catIcon}</span>
-                          </div>
-                        </div>
-                        <div className="bv-move-card-name">{move.name}</div>
-                        <div className="bv-move-card-bottom">
-                          <div className="bv-move-card-stats">
-                            <span>PWR {move.power > 0 ? move.power : '—'}</span>
-                            <span>ACC {move.accuracy > 0 && move.accuracy <= 100 ? `${move.accuracy}%` : '—'}</span>
-                          </div>
-                          <div className="bv-move-card-pp">
-                            <b>{currentPp}</b>/{move.maxPp}
-                          </div>
-                        </div>
-                        <div className="bv-move-pp-bar">
-                          <div className="bv-move-pp-fill" style={{ width: `${ppPct}%` }} />
-                        </div>
+                        <span className="bv-mega-orb" aria-hidden>
+                          <span className="bv-mega-orb-ring" />
+                          <span className="bv-mega-icon">🧬</span>
+                        </span>
+                        <span>{isMegaChecked ? 'Mega ON' : 'Mega'}</span>
                       </button>
-                    );
-                  })}
-              </div>
-            </div>
-          )}
+                    )}
+                    <button type="button" className="bv-moves-close" onClick={() => setPanel('MAIN')}>
+                      <ArrowLeft size={14} /> Back
+                    </button>
+                  </div>
+                </div>
+                <div className="bv-moves-grid">
+                  {currentActorPkmn.moves
+                    .filter((item, idx, arr) => arr.findIndex((x) => x.move.id === item.move.id) === idx)
+                    .slice(0, 4)
+                    .map(({ move, currentPp }, mIdx) => {
+                      const ppPct = Math.round((currentPp / move.maxPp) * 100);
+                      const catIcon = move.category === 'Physical' ? 'PHYS' : move.category === 'Special' ? 'SPEC' : 'STAT';
+                      const effTag = getMoveCardEffectivenessTag(move);
+                      return (
+                        <button
+                          key={move.id}
+                          type="button"
+                          className={`bv-move-card ${currentPp <= 0 ? 'no-pp' : ''}`}
+                          disabled={currentPp <= 0}
+                          onClick={() => onSelectMove(move)}
+                          style={{ ['--tc' as string]: TYPE_COLORS[move.type] || '#888' }}
+                        >
+                          <div className="bv-move-card-top">
+                            <div className="bv-move-type-group">
+                              <span className="bv-key-hint">{mIdx + 1}</span>
+                              <TypeBadge type={move.type} size={20} />
+                            </div>
+                            <div className="bv-move-pills-right">
+                              {effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>}
+                              <span className={`bv-cat-pill ${move.category.toLowerCase()}`}>{catIcon}</span>
+                            </div>
+                          </div>
+                          <div className="bv-move-card-name">{move.name}</div>
+                          <div className="bv-move-card-bottom">
+                            <div className="bv-move-card-stats">
+                              <span>PWR {move.power > 0 ? move.power : '—'}</span>
+                              <span>ACC {move.accuracy > 0 && move.accuracy <= 100 ? `${move.accuracy}%` : '—'}</span>
+                            </div>
+                            <div className="bv-move-card-pp">
+                              <b>{currentPp}</b>/{move.maxPp}
+                            </div>
+                          </div>
+                          <div className="bv-move-pp-bar">
+                            <div className="bv-move-pp-fill" style={{ width: `${ppPct}%` }} />
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 
       {/* ---------- Switch / Summary Screen ---------- */}
-      {panel === 'POKEMON' && (
-        <SwitchScreen
-          myTeamState={myTeamState}
-          myActiveIndices={myActiveIndices}
-          opponentTeamState={opponentTeamState}
-          revealedOppIds={revealedOppIds}
-          opponentName={opponentName}
-          timeLeft={timeLeft}
-          canSwitch={canChoose}
-          onSelectSwitch={(idx) => { setPanel('MAIN'); onSelectSwitch(idx); }}
-          onBack={() => setPanel('MAIN')}
-        />
-      )}
+      <AnimatePresence>
+        {panel === 'POKEMON' && (
+          <SwitchScreen
+            myTeamState={myTeamState}
+            myActiveIndices={myActiveIndices}
+            opponentTeamState={opponentTeamState}
+            revealedOppIds={revealedOppIds}
+            opponentName={opponentName}
+            timeLeft={timeLeft}
+            canSwitch={canChoose}
+            onSelectSwitch={(idx) => { setPanel('MAIN'); onSelectSwitch(idx); }}
+            onBack={() => setPanel('MAIN')}
+          />
+        )}
+      </AnimatePresence>
 
       {/* ---------- Custom Target Selection Element (Clean 2D Mini-Sprites, Matching BG, No White Boxes) ---------- */}
-      {targetModalMove && (
-        <div className="bv-targets">
-          <div className="bv-targets-header">
-            <span className="bv-targets-title">Target: {targetModalMove.name}</span>
-            <button className="bv-moves-close" onClick={onCancelTarget}><ArrowLeft size={14} /> Back</button>
-          </div>
-          {oppActiveIndices.map((idx, slot) => {
-            const m = opponentTeamState[idx];
-            if (!m || m.currentHp <= 0) return null;
-            const pct = pctOf(m);
-            const band = hpBand(pct);
-            const effTag = targetModalMove ? getMoveEffectivenessTag(targetModalMove, m) : null;
-            return (
-              <button key={`t-${idx}`} className="bv-target" onClick={() => onTargetConfirm(slot)}>
-                <div className="bv-target-sprite-wrap">
-                  <img src={getSpriteUrls(m.species.id, m.isMegaEvolved ? m.nickname : undefined).icon} alt={m.nickname} />
-                </div>
-                <div className="bv-target-info">
-                  <div className="bv-target-top-row">
-                    <div className="bv-target-name">{m.nickname}</div>
-                    {effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>}
+      <AnimatePresence>
+        {targetModalMove && (
+          <motion.div
+            key="bv-targets-panel"
+            className="bv-targets"
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.985 }}
+            transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+          >
+            <div className="bv-targets-header">
+              <span className="bv-targets-title">Target: {targetModalMove.name}</span>
+              <button type="button" className="bv-moves-close" onClick={onCancelTarget}><ArrowLeft size={14} /> Back</button>
+            </div>
+            {oppActiveIndices.map((idx, slot) => {
+              const m = opponentTeamState[idx];
+              if (!m || m.currentHp <= 0) return null;
+              const pct = pctOf(m);
+              const band = hpBand(pct);
+              const effTag = targetModalMove ? getMoveEffectivenessTag(targetModalMove, m) : null;
+              return (
+                <button key={`t-${idx}`} type="button" className="bv-target" onClick={() => onTargetConfirm(slot)}>
+                  <div className="bv-target-sprite-wrap">
+                    <img src={getSpriteUrls(m.species.id, m.isMegaEvolved ? m.nickname : undefined).icon} alt={m.nickname} />
                   </div>
-                  <div className="bv-target-hp-row">
-                    <div className="bv-target-hp-bar">
-                      <div className={`bv-hp-fill ${band}`} style={{ width: `${pct}%` }} />
+                  <div className="bv-target-info">
+                    <div className="bv-target-top-row">
+                      <div className="bv-target-name">{m.nickname}</div>
+                      {effTag && <span className={`bv-eff-pill ${effTag.cls}`}>{effTag.label}</span>}
                     </div>
-                    <span className="bv-target-hp-pct">{pct}%</span>
+                    <div className="bv-target-hp-row">
+                      <div className="bv-target-hp-bar">
+                        <div className="bv-hp-trail" style={{ width: `${pct}%` }} />
+                        <div className={`bv-hp-fill ${band}`} style={{ width: `${pct}%` }} />
+                      </div>
+                      <span className="bv-target-hp-pct">{pct}%</span>
+                    </div>
                   </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
+                </button>
+              );
+            })}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
