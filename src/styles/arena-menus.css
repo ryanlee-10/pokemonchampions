@@ -1141,6 +1141,7 @@
 .cpu-diff-toggle {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   padding: 3px;
   border-radius: 10px;
   background: rgba(7, 9, 21, 0.85);
@@ -1153,7 +1154,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 11px;
+  padding: 5px 10px;
   border-radius: 7px;
   border: 0;
   background: transparent;
@@ -1192,6 +1193,48 @@
   box-shadow: 0 0 14px rgba(16, 185, 129, 0.25), inset 0 0 0 1px rgba(52, 211, 153, 0.45);
 }
 
+.cpu-diff-active-pill.smart {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.36), rgba(34, 211, 238, 0.3));
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.3), inset 0 0 0 1px rgba(56, 189, 248, 0.45);
+}
+
+.cpu-diff-active-pill.master {
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.42), rgba(236, 72, 153, 0.3));
+  box-shadow: 0 0 14px rgba(167, 139, 250, 0.34), inset 0 0 0 1px rgba(192, 132, 252, 0.5);
+}
+
+.cpu-diff-active-pill.champion {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.42), rgba(239, 68, 68, 0.32));
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.36), inset 0 0 0 1px rgba(251, 191, 36, 0.55);
+}
+
+.cpu-ai-desc {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #94a3b8;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cpu-ai-model-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px solid rgba(192, 132, 252, 0.35);
+  color: #e9d5ff;
+  white-space: nowrap;
+}
+
 .cpu-diff-btn:hover {
   color: #e2e8f0;
   background: rgba(255, 255, 255, 0.05);
@@ -1201,11 +1244,11 @@
   transform: scale(0.95);
 }
 
-.cpu-diff-btn.active {
-  color: #ffffff;
-}
-
-.cpu-diff-btn.active.casual {
+.cpu-diff-btn.active,
+.cpu-diff-btn.active.casual,
+.cpu-diff-btn.active.smart,
+.cpu-diff-btn.active.master,
+.cpu-diff-btn.active.champion {
   color: #ffffff;
 }
 
@@ -1374,15 +1417,27 @@
 }
 
 .opponent-pill.smart {
-  background: rgba(139, 92, 246, 0.2);
-  border-color: rgba(167, 139, 250, 0.45);
-  color: #ddd6fe;
+  background: rgba(59, 130, 246, 0.2);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
 }
 
 .opponent-pill.casual {
   background: rgba(16, 185, 129, 0.16);
   border-color: rgba(52, 211, 153, 0.35);
   color: #6ee7b7;
+}
+
+.opponent-pill.master {
+  background: rgba(139, 92, 246, 0.22);
+  border-color: rgba(192, 132, 252, 0.5);
+  color: #e9d5ff;
+}
+
+.opponent-pill.champion {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
 }
 
 .opponent-sprite-strip {

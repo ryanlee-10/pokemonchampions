@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Bot, Brain, Sparkles, Swords, Users, Shield, Zap, Play, Wrench, FileText, X } from 'lucide-react';
+import { Bot, Brain, Cpu, Crown, Sparkles, Swords, Users, Shield, Zap, Play, Wrench, FileText, X } from 'lucide-react';
 import type { BattleFormat, CustomPokemon, PlayerTeam } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { HELD_ITEMS } from '../data/items';
 import { MOVES_DATABASE } from '../data/moves';
 import { TYPE_COLORS } from '../data/typeColors';
 import { TypeBadge } from '../intro/TypeRing';
-import { useAppStore } from '../app/store';
-import { CPU_ARCHETYPES } from '../engine/cpuAi';
+import { useAppStore, type CpuDifficulty } from '../app/store';
+import { CPU_ARCHETYPES, CPU_DIFFICULTIES } from '../engine/cpuAi';
+import { NEURAL_WEIGHTS } from '../engine/neuralWeights';
 import '../styles/arena-menus.css';
 
 const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
@@ -67,6 +68,29 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
 
   const activeArchetype =
     CPU_ARCHETYPES.find((a) => a.id === cpuArchetype) || CPU_ARCHETYPES[0];
+  const activeDifficultyMeta =
+    CPU_DIFFICULTIES.find((d) => d.id === cpuDifficulty) || CPU_DIFFICULTIES[1];
+
+  const isNeuralTier = cpuDifficulty === 'master' || cpuDifficulty === 'champion';
+  const neuralModelBadge =
+    NEURAL_WEIGHTS.source === 'bootstrap'
+      ? `Bootstrap NN · GPU-trainable in Colab/Kaggle`
+      : NEURAL_WEIGHTS.source === 'self_play'
+        ? `RL Self-Play NN · ${NEURAL_WEIGHTS.trainedEpisodes.toLocaleString()} eps`
+        : `GPU Trained · ${NEURAL_WEIGHTS.trainedEpisodes.toLocaleString()} eps`;
+
+  const renderDifficultyIcon = (id: CpuDifficulty) => {
+    switch (id) {
+      case 'casual':
+        return <Sparkles size={12} />;
+      case 'smart':
+        return <Brain size={12} />;
+      case 'master':
+        return <Cpu size={12} />;
+      case 'champion':
+        return <Crown size={12} />;
+    }
+  };
 
   const getSpeciesInfo = (speciesId: string) => {
     const spec = POKEMON_ROSTER.find((s) => s.id === speciesId);
@@ -197,43 +221,39 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
                 <Brain size={14} /> CPU Opponent &amp; AI Mode
               </div>
               <div className="cpu-diff-toggle" role="group" aria-label="CPU AI Difficulty">
-                <button
-                  type="button"
-                  className={`cpu-diff-btn casual ${cpuDifficulty === 'casual' ? 'active' : ''}`}
-                  onClick={() => setCpuDifficulty('casual')}
-                  aria-pressed={cpuDifficulty === 'casual'}
-                >
-                  {cpuDifficulty === 'casual' && (
-                    <motion.span
-                      layoutId="cpu-diff-pill"
-                      className="cpu-diff-active-pill casual"
-                      transition={layoutTransition}
-                      aria-hidden
-                    />
-                  )}
-                  <span className="cpu-diff-btn-label">
-                    <Sparkles size={12} /> Casual
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={`cpu-diff-btn ${cpuDifficulty === 'smart' ? 'active' : ''}`}
-                  onClick={() => setCpuDifficulty('smart')}
-                  aria-pressed={cpuDifficulty === 'smart'}
-                >
-                  {cpuDifficulty === 'smart' && (
-                    <motion.span
-                      layoutId="cpu-diff-pill"
-                      className="cpu-diff-active-pill"
-                      transition={layoutTransition}
-                      aria-hidden
-                    />
-                  )}
-                  <span className="cpu-diff-btn-label">
-                    <Brain size={12} /> Smart Meta AI
-                  </span>
-                </button>
+                {CPU_DIFFICULTIES.map((tier) => {
+                  const isActive = cpuDifficulty === tier.id;
+                  return (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      className={`cpu-diff-btn ${tier.id} ${isActive ? 'active' : ''}`}
+                      onClick={() => setCpuDifficulty(tier.id)}
+                      aria-pressed={isActive}
+                      title={tier.description}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="cpu-diff-pill"
+                          className={`cpu-diff-active-pill ${tier.id}`}
+                          transition={layoutTransition}
+                          aria-hidden
+                        />
+                      )}
+                      <span className="cpu-diff-btn-label">
+                        {renderDifficultyIcon(tier.id)} {tier.label}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
+            </div>
+
+            <div className="cpu-ai-desc">
+              <span>{activeDifficultyMeta.description}</span>
+              {isNeuralTier && (
+                <span className="cpu-ai-model-badge">{neuralModelBadge}</span>
+              )}
             </div>
 
             <div className="cpu-archetype-grid">
@@ -403,8 +423,8 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
               </div>
               <div className="opponent-meta-pills">
                 <span className="opponent-pill">{activeArchetype.badge}</span>
-                <span className={`opponent-pill ${cpuDifficulty === 'smart' ? 'smart' : 'casual'}`}>
-                  {cpuDifficulty === 'smart' ? 'Smart Meta AI' : 'Casual AI'}
+                <span className={`opponent-pill ${cpuDifficulty}`}>
+                  {activeDifficultyMeta.pillLabel}
                 </span>
               </div>
             </div>

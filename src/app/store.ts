@@ -83,7 +83,9 @@ export type Screen =
   | 'BATTLE';
 
 export type CpuArchetype = 'balanced' | 'rain' | 'trick_room' | 'mega_offense';
-export type CpuDifficulty = 'casual' | 'smart';
+export type CpuDifficulty = 'casual' | 'smart' | 'master' | 'champion';
+
+const VALID_CPU_DIFFICULTIES: readonly CpuDifficulty[] = ['casual', 'smart', 'master', 'champion'];
 
 interface AppStore {
   settings: Settings;
@@ -170,9 +172,14 @@ export const useAppStore = create<AppStore>()(
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<AppStore>;
+        const cpuDifficulty =
+          persisted.cpuDifficulty && VALID_CPU_DIFFICULTIES.includes(persisted.cpuDifficulty)
+            ? persisted.cpuDifficulty
+            : currentState.cpuDifficulty;
         return {
           ...currentState,
           ...persisted,
+          cpuDifficulty,
           settings: {
             ...DEFAULT_SETTINGS,
             ...(persisted.settings ?? {}),

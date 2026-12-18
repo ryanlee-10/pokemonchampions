@@ -20,6 +20,11 @@ import {
   getMoveRestriction,
   getProtectSuccessRate,
 } from './battleEngine';
+import {
+  chooseChampionTurnActions,
+  chooseNeuralReplacement,
+  chooseNeuralTurnActions,
+} from './neuralAi';
 
 interface CpuMonBlueprint {
   speciesId: string;
@@ -321,6 +326,176 @@ export function buildCpuTeam(archetype: CpuArchetype): CustomPokemon[] {
   });
 }
 
+export interface CpuDifficultyMeta {
+  id: CpuDifficulty;
+  label: string;
+  pillLabel: string;
+  description: string;
+}
+
+export const CPU_DIFFICULTIES: CpuDifficultyMeta[] = [
+  {
+    id: 'casual',
+    label: 'Casual',
+    pillLabel: 'Casual AI',
+    description: 'Relaxed move selection with light randomness.',
+  },
+  {
+    id: 'smart',
+    label: 'Tactical',
+    pillLabel: 'Tactical AI',
+    description: 'Hand-tuned Reg M-C heuristics & Doubles coordination.',
+  },
+  {
+    id: 'master',
+    label: 'Master',
+    pillLabel: 'Master NN',
+    description: 'Neural Policy + Value AI with voluntary switches · Zero move peeking.',
+  },
+  {
+    id: 'champion',
+    label: 'Champion',
+    pillLabel: 'Champion AI',
+    description: 'Neural Policy + 1-ply Simultaneous Search · Zero move peeking.',
+  },
+];
+
+const COMPETITIVE_RANDOM_ITEMS = [
+  'focus_sash',
+  'life_orb',
+  'leftovers',
+  'sitrus_berry',
+  'choice_scarf',
+  'clear_amulet',
+  'rocky_helmet',
+  'expert_belt',
+  'wide_lens',
+  'scope_lens',
+  'yache_berry',
+  'shuca_berry',
+].filter((id) => VALID_ITEM_IDS.has(id));
+
+function pickRandomFrom<T>(arr: readonly T[], rng: () => number): T {
+  return arr[Math.floor(rng() * arr.length)];
+}
+
+/**
+ * Generates a diverse, strictly legal 6-Pokémon Regulation Set M-C team
+ * (Species Clause, Item Clause, non-locked items, legal learnset, <= 66 SP cap).
+ */
+export function buildRandomRegMCTeam(rng: () => number = Math.random): CustomPokemon[] {
+  const pool = [...POKEMON_ROSTER];
+  // Fisher-Yates shuffle partial for 6 species
+  const pickedCount = Math.min(6, pool.length);
+  for (let i = 0; i < pickedCount; i++) {
+    const j = i + Math.floor(rng() * (pool.length - i));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+
+  const chosenSpecies = pool.slice(0, pickedCount);
+  const usedItems = new Set<string>();
+  let megaAssigned = false;
+
+  return chosenSpecies.map((species, index) => {
+    const preferPhysical = species.baseStats.attack >= species.baseStats.spAtk;
+    const isFast = species.baseStats.speed >= 80;
+    const isSlow = species.baseStats.speed <= 55;
+
+    let item = 'none';
+    if (!megaAssigned && species.megaForm && rng() < 0.55) {
+      const megaForms = Array.isArray(species.megaForm) ? species.megaForm : [species.megaForm];
+      const stone = pickRandomFrom(megaForms, rng).megaStoneId;
+      if (VALID_ITEM_IDS.has(stone) && !usedItems.has(stone)) {
+        item = stone;
+        megaAssigned = true;
+      }
+    }
+    if (item === 'none') {
+      const availableItems = COMPETITIVE_RANDOM_ITEMS.filter((id) => !usedItems.has(id));
+      if (availableItems.length > 0) {
+        item = pickRandomFrom(availableItems, rng);
+      }
+    }
+    if (item !== 'none') usedItems.add(item);
+
+    const ability = pickRandomFrom(species.abilities, rng);
+
+    let nature: string;
+    let evs: StatBlock;
+    if (preferPhysical) {
+      nature = isFast ? 'Jolly' : isSlow ? 'Brave' : 'Adamant';
+      evs = isFast
+        ? { hp: 2, attack: 32, defense: 0, spAtk: 0, spDef: 0, speed: 32 }
+        : { hp: 32, attack: 32, defense: 2, spAtk: 0, spDef: 0, speed: 0 };
+    } else {
+      nature = isFast ? 'Timid' : isSlow ? 'Quiet' : 'Modest';
+      evs = isFast
+        ? { hp: 2, attack: 0, defense: 0, spAtk: 32, spDef: 0, speed: 32 }
+        : { hp: 32, attack: 0, defense: 2, spAtk: 32, spDef: 0, speed: 0 };
+    }
+
+    const validLearnset = species.learnset.filter((mId) => Boolean(MOVES_DATABASE[mId]));
+    const stabAttacks = validLearnset.filter((mId) => {
+      const m = MOVES_DATABASE[mId];
+      if (!m || m.category === 'Status' || m.power < 40) return false;
+      const matchesBias = preferPhysical ? m.category === 'Physical' : m.category === 'Special';
+      return matchesBias && species.types.includes(m.type);
+    });
+    const biasAttacks = validLearnset.filter((mId) => {
+      const m = MOVES_DATABASE[mId];
+      if (!m || m.category === 'Status' || m.power < 40) return false;
+      return preferPhysical ? m.category === 'Physical' : m.category === 'Special';
+    });
+    const utilityMoves = validLearnset.filter((mId) => {
+      const m = MOVES_DATABASE[mId];
+      return Boolean(
+        m &&
+          (m.id === 'protect' ||
+            m.id === 'fake_out' ||
+            m.id === 'tailwind' ||
+            m.id === 'trick_room' ||
+            m.id === 'follow_me' ||
+            m.id === 'rage_powder' ||
+            m.id === 'parting_shot' ||
+            m.id === 'swords_dance' ||
+            m.id === 'nasty_plot')
+      );
+    });
+
+    const chosenMoves: string[] = [];
+    const addMove = (mId: string | undefined) => {
+      if (mId && !chosenMoves.includes(mId)) chosenMoves.push(mId);
+    };
+
+    if (stabAttacks.length > 0) addMove(pickRandomFrom(stabAttacks, rng));
+    if (stabAttacks.length > 1 && rng() < 0.7) addMove(pickRandomFrom(stabAttacks, rng));
+    if (utilityMoves.length > 0 && rng() < 0.8) addMove(pickRandomFrom(utilityMoves, rng));
+    for (let attempt = 0; attempt < 16 && chosenMoves.length < 4; attempt++) {
+      if (biasAttacks.length > 0 && chosenMoves.length < 3) {
+        addMove(pickRandomFrom(biasAttacks, rng));
+      } else if (validLearnset.length > 0) {
+        addMove(pickRandomFrom(validLearnset, rng));
+      }
+    }
+
+    const mon: CustomPokemon = {
+      id: `rand_${index}_${species.id}`,
+      speciesId: species.id,
+      nickname: species.name,
+      level: 50,
+      item,
+      ability,
+      nature,
+      evs,
+      moves: chosenMoves,
+    };
+
+    return sanitizePokemonMoves(mon);
+  });
+}
+
 // ============================================================
 // SMART META AI HELPERS
 // ============================================================
@@ -566,7 +741,8 @@ function estimateSingleTargetDamageFraction(
   field: BattleFieldConditions,
   isSpreadWithMultiFoes: boolean,
   cpuFaintedCount: number,
-  willMega: MegaForm | null
+  willMega: MegaForm | null,
+  defenderIsHost = true
 ): { maxHpFraction: number; currentHpFraction: number; eff: number } {
   const effectiveAttacker: ActivePokemonState = willMega
     ? {
@@ -686,9 +862,13 @@ function estimateSingleTargetDamageFraction(
   if (field.terrain === 'Electric' && moveType === 'Electric' && isMonGrounded(effectiveAttacker)) dmg *= 1.3;
   if (field.terrain === 'Misty' && moveType === 'Dragon' && isMonGrounded(defender)) dmg *= 0.5;
 
-  // Screens on player side (Team1)
-  const hasReflect = Boolean((field.reflectTeam1 && field.reflectTeam1 > 0) || (field.auroraVeilTeam1 && field.auroraVeilTeam1 > 0));
-  const hasLightScreen = Boolean((field.lightScreenTeam1 && field.lightScreenTeam1 > 0) || (field.auroraVeilTeam1 && field.auroraVeilTeam1 > 0));
+  // Screens on defending side
+  const hasReflect = defenderIsHost
+    ? Boolean((field.reflectTeam1 && field.reflectTeam1 > 0) || (field.auroraVeilTeam1 && field.auroraVeilTeam1 > 0))
+    : Boolean((field.reflectTeam2 && field.reflectTeam2 > 0) || (field.auroraVeilTeam2 && field.auroraVeilTeam2 > 0));
+  const hasLightScreen = defenderIsHost
+    ? Boolean((field.lightScreenTeam1 && field.lightScreenTeam1 > 0) || (field.auroraVeilTeam1 && field.auroraVeilTeam1 > 0))
+    : Boolean((field.lightScreenTeam2 && field.lightScreenTeam2 > 0) || (field.auroraVeilTeam2 && field.auroraVeilTeam2 > 0));
   if (isPhysical && hasReflect && effectiveAttacker.ability !== 'Infiltrator') dmg *= 0.67;
   if (!isPhysical && hasLightScreen && effectiveAttacker.ability !== 'Infiltrator') dmg *= 0.67;
 
@@ -782,6 +962,8 @@ export function chooseCpuTurnActions(params: {
   fieldConditions: BattleFieldConditions;
   format: BattleFormat;
   difficulty: CpuDifficulty;
+  isCpuHost?: boolean;
+  deterministic?: boolean;
 }): BattleAction[] {
   const {
     cpuTeam,
@@ -791,7 +973,34 @@ export function chooseCpuTurnActions(params: {
     fieldConditions,
     format,
     difficulty,
+    isCpuHost = false,
+    deterministic = false,
   } = params;
+
+  if (difficulty === 'master') {
+    return chooseNeuralTurnActions({
+      cpuTeam,
+      cpuActiveIndices,
+      playerTeam,
+      playerActiveIndices,
+      fieldConditions,
+      format,
+      isCpuHost,
+      deterministic,
+    });
+  }
+
+  if (difficulty === 'champion') {
+    return chooseChampionTurnActions({
+      cpuTeam,
+      cpuActiveIndices,
+      playerTeam,
+      playerActiveIndices,
+      fieldConditions,
+      format,
+      isCpuHost,
+    });
+  }
 
   const aliveCpuActive = cpuActiveIndices.filter((idx) => isAlive(cpuTeam[idx]));
   const alivePlayerActive = playerActiveIndices.filter((idx) => isAlive(playerTeam[idx]));
@@ -843,7 +1052,7 @@ export function chooseCpuTurnActions(params: {
       }
 
       return {
-        playerId: 'cpu',
+        playerId: isCpuHost ? 'host' : 'cpu',
         actorIndex: alivePos,
         type: 'MOVE',
         moveId: chosen.move.id,
@@ -867,10 +1076,10 @@ export function chooseCpuTurnActions(params: {
 
   // Average speeds to inform Trick Room / Tailwind decisions
   const avgCpuSpeed =
-    aliveCpuActive.reduce((sum, idx) => sum + getEffectiveSpeedEstimate(cpuTeam[idx], true, fieldConditions), 0) /
+    aliveCpuActive.reduce((sum, idx) => sum + getEffectiveSpeedEstimate(cpuTeam[idx], !isCpuHost, fieldConditions), 0) /
     Math.max(1, aliveCpuActive.length);
   const avgPlayerSpeed =
-    livingFoes.reduce((sum, f) => sum + getEffectiveSpeedEstimate(f, false, fieldConditions), 0) /
+    livingFoes.reduce((sum, f) => sum + getEffectiveSpeedEstimate(f, isCpuHost, fieldConditions), 0) /
     Math.max(1, livingFoes.length);
 
   return aliveCpuActive.map((cpuTeamIdx, alivePos) => {
@@ -950,7 +1159,8 @@ export function chooseCpuTurnActions(params: {
             score = Math.round(score * protectSuccessRate - 180 * (1 - protectSuccessRate));
           }
         } else if (move.id === 'tailwind') {
-          const alreadyUp = Boolean(fieldConditions.tailwindTeam2 && fieldConditions.tailwindTeam2 > 0);
+          const myTw = isCpuHost ? fieldConditions.tailwindTeam1 : fieldConditions.tailwindTeam2;
+          const alreadyUp = Boolean(myTw && myTw > 0);
           const inTrickRoom = Boolean(fieldConditions.trickRoom && fieldConditions.trickRoom > 0);
           if (alreadyUp || fieldControlQueued.has('tailwind') || inTrickRoom) {
             score = -220;
@@ -1010,11 +1220,14 @@ export function chooseCpuTurnActions(params: {
             score = myHpRatio < 0.5 ? 108 : myHpRatio < 0.68 ? 62 : -60;
           }
         } else if (move.id === 'reflect' || move.id === 'light_screen' || move.id === 'aurora_veil') {
+          const myRef = isCpuHost ? fieldConditions.reflectTeam1 : fieldConditions.reflectTeam2;
+          const myLS = isCpuHost ? fieldConditions.lightScreenTeam1 : fieldConditions.lightScreenTeam2;
+          const myAV = isCpuHost ? fieldConditions.auroraVeilTeam1 : fieldConditions.auroraVeilTeam2;
           const alreadyUp =
-            (move.id === 'reflect' && Boolean(fieldConditions.reflectTeam2 && fieldConditions.reflectTeam2 > 0)) ||
-            (move.id === 'light_screen' && Boolean(fieldConditions.lightScreenTeam2 && fieldConditions.lightScreenTeam2 > 0)) ||
+            (move.id === 'reflect' && Boolean(myRef && myRef > 0)) ||
+            (move.id === 'light_screen' && Boolean(myLS && myLS > 0)) ||
             (move.id === 'aurora_veil' &&
-              (Boolean(fieldConditions.auroraVeilTeam2 && fieldConditions.auroraVeilTeam2 > 0) ||
+              (Boolean(myAV && myAV > 0) ||
                 fieldConditions.weather !== 'Snow'));
           score = alreadyUp ? -200 : 108;
         } else if (move.id === 'parting_shot') {
@@ -1080,7 +1293,7 @@ export function chooseCpuTurnActions(params: {
           score = bestStatusScore;
         }
 
-        score += Math.random() * 6;
+        if (!deterministic) score += Math.random() * 6;
         if (score > bestScore) {
           bestScore = score;
           bestMoveId = move.id;
@@ -1122,7 +1335,8 @@ export function chooseCpuTurnActions(params: {
             fieldConditions,
             livingFoes.length > 1,
             cpuFaintedCount,
-            matchingMega
+            matchingMega,
+            !isCpuHost
           );
           if (est.eff > 0) {
             hitAny = true;
@@ -1163,7 +1377,8 @@ export function chooseCpuTurnActions(params: {
                 fieldConditions,
                 true,
                 cpuFaintedCount,
-                matchingMega
+                matchingMega,
+                isCpuHost
               );
               let friendlyFirePenalty = Math.min(180, allyEst.maxHpFraction * 135) + 25 * allyEff;
               if (allyEst.currentHpFraction >= 1.0) {
@@ -1177,7 +1392,7 @@ export function chooseCpuTurnActions(params: {
           if (anyKo && priority > 0) totalScore += 24;
         }
 
-        totalScore += Math.random() * 6;
+        if (!deterministic) totalScore += Math.random() * 6;
         if (totalScore > bestScore) {
           bestScore = totalScore;
           bestMoveId = move.id;
@@ -1211,7 +1426,8 @@ export function chooseCpuTurnActions(params: {
           fieldConditions,
           false,
           cpuFaintedCount,
-          matchingMega
+          matchingMega,
+          !isCpuHost
         );
 
         let score: number;
@@ -1268,7 +1484,7 @@ export function chooseCpuTurnActions(params: {
           }
         }
 
-        score += Math.random() * 6;
+        if (!deterministic) score += Math.random() * 6;
         if (score > bestScore) {
           bestScore = score;
           bestMoveId = move.id;
@@ -1298,7 +1514,7 @@ export function chooseCpuTurnActions(params: {
     }
 
     return {
-      playerId: 'cpu',
+      playerId: isCpuHost ? 'host' : 'cpu',
       actorIndex: alivePos,
       type: 'MOVE',
       moveId: bestMoveId,
@@ -1318,8 +1534,32 @@ export function chooseCpuReplacement(params: {
   playerTeam: ActivePokemonState[];
   playerActiveIndices: number[];
   difficulty: CpuDifficulty;
+  fieldConditions?: BattleFieldConditions;
+  format?: BattleFormat;
+  isCpuHost?: boolean;
 }): number {
-  const { cpuTeam, cpuActiveIndices, playerTeam, playerActiveIndices, difficulty } = params;
+  const {
+    cpuTeam,
+    cpuActiveIndices,
+    playerTeam,
+    playerActiveIndices,
+    difficulty,
+    fieldConditions,
+    format,
+    isCpuHost,
+  } = params;
+
+  if (difficulty === 'master' || difficulty === 'champion') {
+    return chooseNeuralReplacement({
+      cpuTeam,
+      cpuActiveIndices,
+      playerTeam,
+      playerActiveIndices,
+      fieldConditions,
+      format,
+      isCpuHost,
+    });
+  }
 
   const benchIndices: number[] = [];
   for (let i = 0; i < cpuTeam.length; i++) {

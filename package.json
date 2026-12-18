@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "node --import ./tests/ts-loader.mjs --test tests/*.test.ts",
+    "benchmark-ai": "node --import ./tests/ts-loader.mjs ml/benchmark.mjs",
+    "train-ai-cpu": "node --import ./tests/ts-loader.mjs ml/train_local.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
