@@ -10,13 +10,8 @@ import { TypeBadge } from '../intro/TypeRing';
 import { useAppStore, type CpuDifficulty } from '../app/store';
 import { CPU_ARCHETYPES, CPU_DIFFICULTIES } from '../engine/cpuAi';
 import { NEURAL_WEIGHTS } from '../engine/neuralWeights';
+import { BROADCAST_SPRING, DRAWER_PANEL, GLIDE_EASE, INSTANT_TRANSITION, SNAP_SPRING } from '../motion/presets';
 import '../styles/arena-menus.css';
-
-const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
-const PANEL_SPRING = { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.85 };
-const DRAWER_SPRING = { type: 'spring' as const, stiffness: 420, damping: 36, mass: 0.85 };
-const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const INSTANT_TRANSITION = { duration: 0.01 };
 
 interface CpuSetupProps {
   initialFormat?: BattleFormat;
@@ -132,7 +127,7 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
         </div>
 
         <div className="arena-header-badge">
-          <Bot size={15} /> Regulation M-C Simulator
+          <Bot size={15} /> Regulation M-C
         </div>
       </motion.header>
 
@@ -141,9 +136,9 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
         {/* Left Column: Match Format & Combat Rules */}
         <motion.div
           className="arena-card-panel"
-          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={reducedMotion ? INSTANT_TRANSITION : PANEL_SPRING}
+          transition={reducedMotion ? INSTANT_TRANSITION : BROADCAST_SPRING}
         >
           <div className="arena-panel-title">
             <h2><Swords size={18} /> Choose Battle Format</h2>
@@ -301,8 +296,8 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
           </div>
 
           {/* Rules Strip */}
-          <div style={{ marginTop: 'auto' }}>
-            <div style={{ fontSize: '12px', fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '8px' }}>
+          <div className="arena-rules-wrap">
+            <div className="arena-rules-label">
               Battle Environment Specifications
             </div>
             <div className="battle-rules-strip">
@@ -320,12 +315,12 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
         {/* Right Column: Deployed Team & Match Launch */}
         <motion.div
           className="arena-card-panel"
-          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={
             reducedMotion
               ? INSTANT_TRANSITION
-              : { ...PANEL_SPRING, delay: 0.055 }
+              : { ...BROADCAST_SPRING, delay: 0.05 }
           }
         >
           <div className="arena-panel-title">
@@ -392,14 +387,14 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
                 );
               })
             ) : (
-              <div style={{ gridColumn: '1 / -1', padding: '24px', textAlign: 'center', color: 'var(--z-muted)' }}>
+              <div className="team-empty-slot">
                 No Pokémon found in active team.
               </div>
             )}
           </div>
 
           {/* Item clause status */}
-          <div style={{ marginBottom: '16px' }}>
+          <div className="arena-clause-wrap">
             {isItemClauseValid ? (
               <div className="item-clause-badge">
                 <span>✓</span> Item Clause Validated (All Pokémon hold unique items)
@@ -451,13 +446,13 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
             </AnimatePresence>
           </div>
 
-          {/* Giant Launch Button */}
+          {/* Launch Button */}
           <button
             type="button"
-            className="arena-launch-btn"
+            className={`arena-launch-btn ${selectedFormat === 'Singles' ? 'gold-theme' : ''}`}
             onClick={() => onStart(selectedFormat)}
           >
-            <Play size={20} fill="currentColor" />
+            <Play size={18} fill="currentColor" />
             ENTER BATTLE ARENA ({selectedFormat.toUpperCase()})
           </button>
         </motion.div>
@@ -471,7 +466,7 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.2, ease: GLIDE_EASE }}
+            transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.18, ease: GLIDE_EASE }}
             onClick={() => setShowOtsModal(false)}
           >
             <motion.aside
@@ -479,10 +474,11 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
               role="dialog"
               aria-modal="true"
               aria-labelledby="ots-drawer-title"
-              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 40 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 40 }}
-              transition={reducedMotion ? INSTANT_TRANSITION : DRAWER_SPRING}
+              variants={reducedMotion ? undefined : DRAWER_PANEL}
+              initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+              animate={reducedMotion ? { opacity: 1 } : 'show'}
+              exit={reducedMotion ? { opacity: 0 } : 'exit'}
+              transition={reducedMotion ? INSTANT_TRANSITION : undefined}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="ots-drawer-header">

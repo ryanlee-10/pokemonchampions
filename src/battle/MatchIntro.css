@@ -26,7 +26,7 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  background: #04050d;
+  background: #f3f1ec;
   transition: opacity 0.14s ease-out;
   pointer-events: none;
 }
@@ -52,18 +52,12 @@
 
 .mi-arena-left {
   clip-path: polygon(0 0, 56.25% 0, 44.25% 100%, 0 100%);
-  background:
-    radial-gradient(64% 62% at 28% 48%, rgba(34, 211, 238, 0.34) 0%, rgba(37, 99, 235, 0.18) 46%, transparent 76%),
-    radial-gradient(45% 40% at 48% 50%, rgba(56, 189, 248, 0.24) 0%, transparent 72%),
-    linear-gradient(125deg, #030714 0%, #071940 42%, #0b3372 78%, #0f568a 100%);
+  background: linear-gradient(135deg, #164f9c 0%, #1d6fd6 72%, #2980e8 100%);
 }
 
 .mi-arena-right {
   clip-path: polygon(55.75% 0, 100% 0, 100% 100%, 43.75% 100%);
-  background:
-    radial-gradient(64% 62% at 72% 48%, rgba(244, 63, 94, 0.36) 0%, rgba(217, 70, 239, 0.16) 46%, transparent 76%),
-    radial-gradient(45% 40% at 52% 50%, rgba(251, 113, 133, 0.26) 0%, transparent 72%),
-    linear-gradient(235deg, #16030c 0%, #410920 42%, #760d34 78%, #a61144 100%);
+  background: linear-gradient(225deg, #a82024 0%, #d43236 62%, #e03a3e 100%);
 }
 
 .mi-root.mi-phase-shutter .mi-arena-left {
@@ -379,7 +373,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono, 'Space Grotesk', monospace);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.16em;
@@ -455,7 +449,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-family: var(--font-mono, 'Space Grotesk', monospace);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: clamp(10.5px, 1.05vw, 12.5px);
   font-weight: 700;
   letter-spacing: 0.16em;
@@ -539,7 +533,7 @@
 }
 
 .mi-faction-kicker {
-  font-family: var(--font-mono, 'Space Grotesk', monospace);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.22em;
@@ -819,7 +813,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono, 'Space Grotesk', monospace);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -936,7 +930,7 @@
 }
 
 .mi-chip-k {
-  font-family: var(--font-mono, 'Space Grotesk', monospace);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.1em;
@@ -1277,7 +1271,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono, 'Space Grotesk', monospace);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: clamp(11px, 1.15vw, 13px);
   font-weight: 700;
   letter-spacing: 0.16em;
@@ -1306,7 +1300,7 @@
 }
 
 .mi-status-pct {
-  font-family: var(--font-mono, 'Space Grotesk', monospace);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: clamp(14px, 1.5vw, 18px);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -1396,7 +1390,7 @@
 .mi-skip-hint {
   height: 16px;
   text-align: center;
-  font-family: var(--font-mono, 'Space Grotesk', monospace);
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.2em;

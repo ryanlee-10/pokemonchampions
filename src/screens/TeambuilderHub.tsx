@@ -1,15 +1,14 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { CustomPokemon, PlayerTeam } from '../types/pokemon';
 import { BoxesScreen } from '../components/BoxesScreen';
 import { TrainingScreen } from '../components/TrainingScreen';
 import { BattleCalculator } from '../components/BattleCalculator';
 import { useAppStore } from '../app/store';
+import { GLIDE_EASE, INSTANT_TRANSITION, SNAP_SPRING } from '../motion/presets';
 
 export type TeambuilderTab = 'Boxes' | 'Training' | 'Damage Calc';
 const TABS: TeambuilderTab[] = ['Boxes', 'Training', 'Damage Calc'];
-
-const EASE_OUT_EXPO = [0.22, 1, 0.36, 1] as const;
 
 interface Props {
   initialTab: TeambuilderTab;
@@ -23,16 +22,34 @@ interface Props {
   onBackToMenu: () => void;
 }
 
+const tabSlideVariants = {
+  enter: (dir: number) => ({ opacity: 0, x: dir * 18 }),
+  center: { opacity: 1, x: 0 },
+  exit: (dir: number) => ({ opacity: 0, x: dir * -12 }),
+};
+
 export const TeambuilderHub: React.FC<Props> = (p) => {
   const [tab, setTab] = useState<TeambuilderTab>(p.initialTab);
+  const prevIdxRef = useRef<number>(TABS.indexOf(p.initialTab));
+  const [direction, setDirection] = useState<number>(1);
   const [selectedPokemonId, setSelectedPokemonId] = useState<string | undefined>(undefined);
   const osReduced = useReducedMotion();
   const storeReduced = useAppStore((s) => s.settings.reducedMotion);
   const reduced = Boolean(osReduced || storeReduced);
 
+  const selectTab = (nextTab: TeambuilderTab) => {
+    const nextIdx = TABS.indexOf(nextTab);
+    const prevIdx = prevIdxRef.current;
+    if (nextIdx !== prevIdx) {
+      setDirection(nextIdx > prevIdx ? 1 : -1);
+      prevIdxRef.current = nextIdx;
+    }
+    setTab(nextTab);
+  };
+
   const handleTrainPokemon = (pkmnId: string) => {
     setSelectedPokemonId(pkmnId);
-    setTab('Training');
+    selectTab('Training');
   };
 
   return (
@@ -48,17 +65,13 @@ export const TeambuilderHub: React.FC<Props> = (p) => {
               aria-selected={isActive}
               id={`tb-tab-${t.replace(' ', '-').toLowerCase()}`}
               className={isActive ? 'active' : ''}
-              onClick={() => setTab(t)}
+              onClick={() => selectTab(t)}
             >
               {isActive && (
                 <motion.span
                   layoutId="tb-tab-pill"
                   className="tb-pill"
-                  transition={
-                    reduced
-                      ? { duration: 0.01 }
-                      : { type: 'spring', stiffness: 450, damping: 33, mass: 0.85 }
-                  }
+                  transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
                 />
               )}
               <span>{t}</span>
@@ -66,18 +79,16 @@ export const TeambuilderHub: React.FC<Props> = (p) => {
           );
         })}
       </div>
-      <AnimatePresence mode="wait" initial={false}>
+      <AnimatePresence mode="wait" initial={false} custom={direction}>
         <motion.div
           key={tab}
+          custom={direction}
           className="tb-body"
-          initial={reduced ? { opacity: 1 } : { opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={reduced ? { opacity: 1 } : { opacity: 0, y: -5 }}
-          transition={
-            reduced
-              ? { duration: 0.01 }
-              : { duration: 0.19, ease: EASE_OUT_EXPO }
-          }
+          variants={reduced ? undefined : tabSlideVariants}
+          initial={reduced ? { opacity: 0 } : 'enter'}
+          animate={reduced ? { opacity: 1 } : 'center'}
+          exit={reduced ? { opacity: 0 } : 'exit'}
+          transition={reduced ? INSTANT_TRANSITION : { duration: 0.2, ease: GLIDE_EASE }}
         >
           {tab === 'Boxes' && (
             <BoxesScreen

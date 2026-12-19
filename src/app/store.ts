@@ -16,7 +16,7 @@ export interface Settings {
   autoSkipAnimations: boolean;
   cpuTimer: boolean;
   showDamagePercent: boolean;
-  arenaTheme: 'Random' | 'Cyber Arena' | 'Volcano Colosseum' | 'Aurora Glacier' | 'Celestial Temple' | 'Emerald Grove';
+  arenaTheme: 'Random' | 'Sunlit Meadow' | 'Terracotta Court' | 'Shrine Courtyard' | 'League Stadium' | 'Coastal Terrace';
   introMode: IntroMode;
 }
 

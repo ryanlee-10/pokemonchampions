@@ -60,14 +60,9 @@ export const LeftRail: React.FC<Props> = ({ screen, onNavigate }) => {
           transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
         />
       )}
-      <motion.span
-        className="rail-icon-wrap"
-        whileHover={reduced ? undefined : { scale: 1.08 }}
-        whileTap={reduced ? undefined : { scale: 0.92 }}
-        transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
-      >
-        <item.icon size={22} className="rail-icon" />
-      </motion.span>
+      <span className="rail-icon-wrap">
+        <item.icon size={21} className="rail-icon" />
+      </span>
       {showEq && (
         <span className="rail-eq" aria-hidden="true">
           <i />

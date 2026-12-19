@@ -145,18 +145,18 @@ function getTelemetryLabel(stage: IntroStage): string {
   switch (stage) {
     case 'act1-ignite':
     case 'fast-ignite':
-      return 'ACT I // PRISM CHAMBER · KEY STONE IGNITION';
+      return 'Pokémon Zenith · Regulation M-C';
     case 'act1-fracture':
-      return 'ACT I // 18-TYPE PRISM REFRACTION';
+      return '18-Type League Resonance';
     case 'act2-rollcall':
-      return 'ACT II // ACTIVE SQUAD ROLL CALL';
+      return 'Active Squad Roll Call';
     case 'act3-latch':
     case 'fast-crest':
-      return 'ACT III // KEY STONE LATCH · ZENITH CREST';
+      return 'Entering Pokémon Zenith';
     case 'act3-live':
-      return 'PRISM CHAMBER ONLINE · SQUAD READY';
+      return 'League Arena Ready';
     case 'reduced':
-      return 'POKÉMON ZENITH · READY';
+      return 'Pokémon Zenith · Ready';
   }
 }
 
@@ -1015,8 +1015,8 @@ export const CinematicIntro: FC<CinematicIntroProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.32, delay: 0.12, ease: EASE_OUT_EXPO }}
                 >
-                  <span className="pc-chamber-caption-kicker">MEGA KEY STONE RESONANCE</span>
-                  <span className="pc-chamber-caption-sub">INITIALIZING PRISM CHAMBER</span>
+                  <span className="pc-chamber-caption-kicker">MEGA KEY STONE</span>
+                  <span className="pc-chamber-caption-sub">Preparing Battle Stage</span>
                 </motion.div>
               </motion.div>
             )}
@@ -1158,7 +1158,7 @@ export const CinematicIntro: FC<CinematicIntroProps> = ({
                 <div className="pc-vgc-card">
                   <div className="pc-vgc-eyebrow">
                     <span className="pc-vgc-live-tag">LIVE</span>
-                    <span>CHAMPIONS BROADCAST · PRISM CHAMBER FEED</span>
+                    <span>Pokémon Zenith Broadcast</span>
                   </div>
                   <div className="pc-vgc-headline">
                     <span className="pc-vgc-avatar" aria-hidden="true">{displayAvatar}</span>

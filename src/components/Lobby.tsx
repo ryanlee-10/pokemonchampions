@@ -4,15 +4,12 @@ import type { BattleFormat, CustomPokemon, PlayerTeam } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { HELD_ITEMS } from '../data/items';
 import { peerManager } from '../network/peerManager';
-import { Swords, Copy, Check, Sparkles, Dices, Crown, Radio, Bot, Zap, Wrench, ClipboardPaste } from 'lucide-react';
+import { Swords, Copy, Check, Sparkles, Dices, Crown, Radio, Bot, Wrench, ClipboardPaste } from 'lucide-react';
 import { TypeBadge } from '../intro/TypeRing';
 import { useAppStore } from '../app/store';
+import { BroadcastLoader } from './BroadcastLoader';
+import { BROADCAST_SPRING, GLIDE_EASE, INSTANT_TRANSITION, SNAP_SPRING } from '../motion/presets';
 import '../styles/arena-menus.css';
-
-const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
-const PANEL_SPRING = { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.85 };
-const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const INSTANT_TRANSITION = { duration: 0.01 };
 
 type ConnectionStatus = 'IDLE' | 'HOSTING' | 'CONNECTING' | 'CONNECTED';
 
@@ -230,9 +227,9 @@ export const Lobby: React.FC<LobbyProps> = ({
         {/* Left Column: Format & Deployed Battle Team */}
         <motion.div
           className="arena-card-panel"
-          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={reducedMotion ? INSTANT_TRANSITION : PANEL_SPRING}
+          transition={reducedMotion ? INSTANT_TRANSITION : BROADCAST_SPRING}
         >
           <div className="arena-panel-title">
             <h2><Swords size={18} /> Battle Format &amp; Team</h2>
@@ -304,7 +301,7 @@ export const Lobby: React.FC<LobbyProps> = ({
 
           {/* Deployed Party Roster Header */}
           <div className="team-select-header">
-            <span style={{ fontSize: '13px', fontWeight: 800, color: '#e2e8f0', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            <span className="team-select-title">
               Active Party ({team.length}/6)
             </span>
             <div className="team-header-controls">
@@ -361,14 +358,14 @@ export const Lobby: React.FC<LobbyProps> = ({
                 );
               })
             ) : (
-              <div style={{ gridColumn: '1 / -1', padding: '24px', textAlign: 'center', color: 'var(--z-muted)' }}>
+              <div className="team-empty-slot">
                 No Pokémon found in team.
               </div>
             )}
           </div>
 
           {/* Item clause check banner */}
-          <div style={{ marginTop: 'auto' }}>
+          <div className="arena-clause-wrap dock-bottom">
             {isItemClauseValid ? (
               <div className="item-clause-badge">
                 <span>✓</span> Item Clause Validated (All Pokémon hold unique items)
@@ -384,12 +381,12 @@ export const Lobby: React.FC<LobbyProps> = ({
         {/* Right Column: Multiplayer Connection Console */}
         <motion.div
           className="arena-card-panel"
-          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={
             reducedMotion
               ? INSTANT_TRANSITION
-              : { ...PANEL_SPRING, delay: 0.055 }
+              : { ...BROADCAST_SPRING, delay: 0.05 }
           }
         >
           <div className="arena-panel-title">
@@ -409,16 +406,16 @@ export const Lobby: React.FC<LobbyProps> = ({
             {connectionStatus === 'IDLE' && (
               <motion.div
                 key="state-idle"
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.99 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.99 }}
+                className="mp-console-body"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
                 transition={cardStateTransition}
-                style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}
               >
                 <div className="mp-console-grid">
                   {/* Host Subpanel */}
                   <div className="mp-subpanel">
-                    <h4><Crown size={16} color="#fbbf24" /> Host Arena</h4>
+                    <h4><Crown size={16} color="#f5b942" /> Host Arena</h4>
                     <p>Generate a room code or enter your own custom phrase to host a match.</p>
 
                     <div className="mp-input-row">
@@ -476,8 +473,8 @@ export const Lobby: React.FC<LobbyProps> = ({
                 {/* Practice vs AI shortcut */}
                 <div className="mp-practice-bar">
                   <div>
-                    <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#f1f5f9' }}>Testing solo while waiting?</div>
-                    <div style={{ fontSize: '12px', color: 'var(--z-muted)' }}>Launch an offline practice match against the CPU in {format} format.</div>
+                    <div className="mp-practice-title">Testing solo while waiting?</div>
+                    <div className="mp-practice-sub">Launch an offline practice match against the CPU in {format} format.</div>
                   </div>
                   <button
                     type="button"
@@ -495,53 +492,59 @@ export const Lobby: React.FC<LobbyProps> = ({
               <motion.div
                 key="state-hosting"
                 className="hosting-beacon-card"
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.985 }}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
                 transition={cardStateTransition}
               >
-                <div className="hosting-radar-ping">
-                  <Radio size={28} />
-                </div>
+                <BroadcastLoader
+                  variant="inline"
+                  label="BROADCASTING HOST ROOM"
+                  sublabel="Awaiting WebRTC peer handshake..."
+                  accentColor="#f5b942"
+                />
 
-                <h3 style={{ fontSize: '20px', fontWeight: 800, margin: '0 0 6px 0', color: '#fff' }}>
-                  Waiting for Challenger...
-                </h3>
-                <p style={{ fontSize: '13px', color: 'var(--z-muted)', margin: '0 0 16px 0' }}>
+                <h3>Waiting for Challenger...</h3>
+                <p className="hosting-beacon-sub">
                   Share this room code with your opponent. The match links automatically.
                 </p>
 
-                <div>
-                  <div className="room-code-display">
-                    <span>{roomCode}</span>
-                    <button
-                      type="button"
-                      className="mp-icon-btn"
-                      onClick={handleCopyCode}
-                      title="Copy Code"
-                      style={{ padding: '8px 12px' }}
-                    >
-                      {isCopied ? <Check size={18} color="#34d399" /> : <Copy size={18} />}
-                    </button>
-                  </div>
+                <div className="room-code-display">
+                  <span>{roomCode}</span>
+                  <button
+                    type="button"
+                    className="mp-icon-btn copy-pad"
+                    onClick={handleCopyCode}
+                    title="Copy Code"
+                  >
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.span
+                        key={isCopied ? 'copied' : 'copy'}
+                        initial={reducedMotion ? { opacity: 1 } : { scale: 0.7, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={reducedMotion ? { opacity: 0 } : { scale: 0.7, opacity: 0 }}
+                        transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
+                        style={{ display: 'inline-flex' }}
+                      >
+                        {isCopied ? <Check size={18} color="#34d399" /> : <Copy size={18} />}
+                      </motion.span>
+                    </AnimatePresence>
+                  </button>
                 </div>
 
                 {isCopied && (
-                  <div style={{ fontSize: '12px', color: '#34d399', fontWeight: 700, marginBottom: '12px' }}>
+                  <div className="room-copied-note">
                     ✓ Copied to clipboard! Send to your friend.
                   </div>
                 )}
 
-                <div style={{ marginTop: '20px' }}>
-                  <button
-                    type="button"
-                    className="mp-action-btn secondary"
-                    onClick={handleCancelHosting}
-                    style={{ width: 'auto', margin: '0 auto', padding: '8px 24px' }}
-                  >
-                    Cancel Room
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="mp-action-btn mp-cancel-btn"
+                  onClick={handleCancelHosting}
+                >
+                  Cancel Room
+                </button>
               </motion.div>
             )}
 
@@ -550,19 +553,20 @@ export const Lobby: React.FC<LobbyProps> = ({
               <motion.div
                 key="state-connecting"
                 className="hosting-beacon-card"
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.985 }}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
                 transition={cardStateTransition}
               >
-                <div className="hosting-radar-ping">
-                  <Zap size={28} />
-                </div>
-                <h3 style={{ fontSize: '20px', fontWeight: 800, margin: '0 0 8px 0', color: '#38bdf8' }}>
-                  Establishing P2P Relay...
-                </h3>
-                <p style={{ fontSize: '13px', color: 'var(--z-muted)' }}>
-                  Connecting to room host. Exchanging WebRTC session descriptors...
+                <BroadcastLoader
+                  variant="inline"
+                  label="ESTABLISHING P2P RELAY"
+                  sublabel="Exchanging WebRTC session descriptors..."
+                  accentColor="#38bdf8"
+                />
+                <h3>Connecting to Arena Host...</h3>
+                <p className="hosting-beacon-sub">
+                  Negotiating direct peer channel for Regulation Set M-C match.
                 </p>
               </motion.div>
             )}
@@ -572,34 +576,34 @@ export const Lobby: React.FC<LobbyProps> = ({
               <motion.div
                 key="state-connected"
                 className="connected-faceoff-card"
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.975 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.985 }}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
                 transition={cardStateTransition}
               >
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '6px 14px', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', fontSize: '13px', fontWeight: 800, marginBottom: '12px' }}>
-                  <Sparkles size={16} /> CHALLENGER LINKED!
+                <div className="connected-pill">
+                  <Sparkles size={14} /> CHALLENGER LINKED
                 </div>
 
                 <div className="faceoff-versus-row">
                   <div className="faceoff-player">
                     <div className="faceoff-avatar">🎮</div>
-                    <strong style={{ fontSize: '14px', color: '#fff' }}>You (Player 1)</strong>
-                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>{team.length} Pokémon</span>
+                    <strong>You (Player 1)</strong>
+                    <span>{team.length} Pokémon</span>
                   </div>
 
                   <div className="faceoff-vs">VS</div>
 
                   <div className="faceoff-player">
                     <div className="faceoff-avatar challenger">⚔️</div>
-                    <strong style={{ fontSize: '14px', color: '#fff' }}>Challenger</strong>
-                    <span style={{ fontSize: '11px', color: '#34d399' }}>Connected</span>
+                    <strong>Challenger</strong>
+                    <span className="linked">Connected</span>
                   </div>
                 </div>
 
                 {peerManager.isHost ? (
                   <div>
-                    <p style={{ fontSize: '13px', color: '#cbd5e1', marginBottom: '16px' }}>
+                    <p className="faceoff-host-note">
                       You are the room host. When both players are ready, launch the arena battle!
                     </p>
                     <button
@@ -607,17 +611,17 @@ export const Lobby: React.FC<LobbyProps> = ({
                       className="arena-launch-btn"
                       onClick={handleLaunchBattle}
                     >
-                      <Crown size={22} fill="currentColor" />
+                      <Crown size={20} fill="currentColor" />
                       LAUNCH MULTIPLAYER BATTLE ({format.toUpperCase()})
                     </button>
                   </div>
                 ) : (
-                  <div style={{ padding: '16px', background: 'rgba(0,0,0,0.3)', borderRadius: '14px' }}>
-                    <div style={{ fontSize: '14px', fontWeight: 700, color: '#38bdf8', marginBottom: '4px' }}>
+                  <div className="faceoff-guest-wait">
+                    <div className="faceoff-guest-wait-title">
                       Awaiting Room Host to Launch
                     </div>
-                    <div style={{ fontSize: '12px', color: '#94a3b8' }}>
-                      Format: <strong style={{ color: '#fff' }}>{format}</strong>. Stand by!
+                    <div className="faceoff-guest-wait-sub">
+                      Format: <strong>{format}</strong>. Stand by!
                     </div>
                   </div>
                 )}

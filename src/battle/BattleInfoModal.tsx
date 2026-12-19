@@ -6,10 +6,14 @@ import { HELD_ITEMS } from '../data/items';
 import { getSpriteUrls } from './types';
 import { TYPE_COLORS } from '../data/typeColors';
 import { useAppStore } from '../app/store';
+import {
+  GLIDE_EASE,
+  INSTANT_TRANSITION,
+  MODAL_BACKDROP,
+  MODAL_PANEL,
+  SNAP_SPRING,
+} from '../motion/presets';
 import '../styles/battle-info-modal.css';
-
-const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
 
 export interface BattleInfoModalProps {
   isOpen: boolean;
@@ -293,11 +297,11 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
         <motion.div
           key="battle-info-overlay"
           className="sv-status-overlay"
-          style={{ animation: 'none' }}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: reducedMotion ? 0.01 : 0.18, ease: GLIDE_EASE }}
+          variants={reducedMotion ? undefined : MODAL_BACKDROP}
+          initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+          animate={reducedMotion ? { opacity: 1 } : 'show'}
+          exit={reducedMotion ? { opacity: 0 } : 'exit'}
+          transition={reducedMotion ? INSTANT_TRANSITION : undefined}
           onClick={onClose}
         >
           {/* ---------------- Top Header ---------------- */}
@@ -306,7 +310,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
             initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-            transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+            transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.2, ease: GLIDE_EASE }}
             onClick={e => e.stopPropagation()}
           >
             {/* Left: Exit/Back Chip */}
@@ -340,14 +344,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
                             layoutId="sv-tab-active-ring"
                             transition={SNAP_SPRING}
                             aria-hidden="true"
-                            style={{
-                              position: 'absolute',
-                              inset: -2,
-                              borderRadius: 12,
-                              border: '2px solid #bbf705',
-                              boxShadow: '0 0 14px rgba(187, 247, 5, 0.7)',
-                              pointerEvents: 'none',
-                            }}
+                            className="sv-tab-active-ring"
                           />
                         )}
                         <img src={iconUrl} alt={slot.mon.nickname} onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
@@ -379,14 +376,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
                             layoutId="sv-tab-active-ring"
                             transition={SNAP_SPRING}
                             aria-hidden="true"
-                            style={{
-                              position: 'absolute',
-                              inset: -2,
-                              borderRadius: 12,
-                              border: '2px solid #bbf705',
-                              boxShadow: '0 0 14px rgba(187, 247, 5, 0.7)',
-                              pointerEvents: 'none',
-                            }}
+                            className="sv-tab-active-ring"
                           />
                         )}
                         <img src={iconUrl} alt={slot.mon.nickname} onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
@@ -399,7 +389,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
             </div>
 
             {/* Right: Move Timer Chip */}
-            <div className={`sv-move-time-chip ${timeLeft <= 10 ? 'urgent' : ''}`} style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <div className={`sv-move-time-chip ${timeLeft <= 10 ? 'urgent' : ''}`}>
               <span>MOVE TIME</span>
               <b>{timeLeft}</b>
             </div>
@@ -408,10 +398,11 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
           {/* ---------------- Main Status Card ---------------- */}
           <motion.div
             className={`sv-status-card ${isPlayerSide ? 'theme-player' : 'theme-opponent'}`}
-            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 8 }}
-            transition={reducedMotion ? { duration: 0.01 } : SNAP_SPRING}
+            variants={reducedMotion ? undefined : MODAL_PANEL}
+            initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+            animate={reducedMotion ? { opacity: 1 } : 'show'}
+            exit={reducedMotion ? { opacity: 0 } : 'exit'}
+            transition={reducedMotion ? INSTANT_TRANSITION : undefined}
             onClick={e => e.stopPropagation()}
           >
             {/* Left Column: Pokémon Info & Stat Changes */}
@@ -420,7 +411,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
               className="sv-left-column"
               initial={reducedMotion ? false : { opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: reducedMotion ? 0.01 : 0.18, ease: GLIDE_EASE }}
+              transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.18, ease: GLIDE_EASE }}
             >
               {/* Pokémon Header */}
               <div className="sv-mon-header">
@@ -451,7 +442,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
                       <div className={`sv-hp-fill ${hpBand}`} style={{ width: `${hpPct}%` }} />
                     </div>
                     {/* Player side shows exact HP, opponent shows percentage */}
-                    <div className="sv-hp-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                    <div className="sv-hp-text">
                       {isPlayerSide ? (
                         <span>{activeMon.currentHp}/{activeMon.maxStats.hp}</span>
                       ) : (
@@ -525,7 +516,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
                           return <span key={idx} className="sv-pip sv-pip-dot">•</span>;
                         })}
                       </div>
-                      <span className={`sv-stat-mult ${multClass}`} style={{ fontVariantNumeric: 'tabular-nums' }}>{multText}</span>
+                      <span className={`sv-stat-mult ${multClass}`}>{multText}</span>
                     </div>
                   );
                 })}
@@ -538,12 +529,12 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
               className="sv-right-column"
               initial={reducedMotion ? false : { opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: reducedMotion ? 0.01 : 0.18, ease: GLIDE_EASE }}
+              transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.18, ease: GLIDE_EASE }}
             >
               {/* Header Row */}
               <div className="sv-effects-header-row">
                 <span className="sv-effects-title-pill">Active Statuses &amp; Effects</span>
-                <div className="sv-total-time-box" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                <div className="sv-total-time-box">
                   <span>TOTAL TIME</span>
                   <b>{formattedTotalTime}</b>
                 </div>
@@ -565,7 +556,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
                         <span className={`sv-effect-indicator-arrow ${isSelected ? 'visible' : ''}`}>▶</span>
                         <div className={`sv-effect-pill ${isSelected ? 'selected' : ''}`}>
                           <span>{effect.name}</span>
-                          {effect.duration && <span className="sv-effect-turns" style={{ fontVariantNumeric: 'tabular-nums' }}>{effect.duration}</span>}
+                          {effect.duration && <span className="sv-effect-turns">{effect.duration}</span>}
                         </div>
                       </div>
                     );
@@ -580,7 +571,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
                   className="sv-effect-description-text"
                   initial={reducedMotion ? false : { opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: reducedMotion ? 0.01 : 0.15, ease: GLIDE_EASE }}
+                  transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.15, ease: GLIDE_EASE }}
                 >
                   {selectedEffect ? selectedEffect.description : 'There are currently no active field conditions or status effects on this Pokémon.'}
                 </motion.p>
@@ -594,11 +585,11 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
             initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
-            transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+            transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.2, ease: GLIDE_EASE }}
             onClick={e => e.stopPropagation()}
           >
             {/* Match Clock on Left */}
-            <div className="sv-bottom-clock" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <div className="sv-bottom-clock">
               <Clock size={16} />
               <span>{formattedTotalTime}</span>
             </div>

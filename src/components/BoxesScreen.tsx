@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { CustomPokemon, MegaForm, PlayerTeam, PokemonSpecies, PokemonType, StatBlock } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
@@ -8,8 +8,9 @@ import { getTypeEffectiveness } from '../data/typeChart';
 import { TYPE_COLORS } from '../data/typeColors';
 import { getNatureMultiplier } from '../data/natures';
 import { calculateAllStats } from '../engine/statCalc';
-import { GLIDE_EASE, INSTANT_TRANSITION, MODAL_BACKDROP, SNAP_SPRING } from '../motion/presets';
+import { DRAWER_PANEL, GLIDE_EASE, INSTANT_TRANSITION, MODAL_BACKDROP, MODAL_PANEL, SNAP_SPRING } from '../motion/presets';
 import { useAppStore } from '../app/store';
+import '../styles/teambuilder.css';
 
 import {
   Activity,
@@ -29,7 +30,6 @@ import {
   Copy,
   Check,
   CheckCircle2,
-  ChevronDown,
   FileText,
   AlertTriangle,
   Dumbbell,
@@ -244,37 +244,17 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
   const [boxSearchQuery, setBoxSearchQuery] = useState<string>('');
   const [editingTeamNameIdx, setEditingTeamNameIdx] = useState<number | null>(null);
   const [newTeamNameInput, setNewTeamNameInput] = useState<string>('');
-  const [showLegalityPopover, setShowLegalityPopover] = useState<boolean>(false);
   const [showAnalyzerDrawer, setShowAnalyzerDrawer] = useState<boolean>(false);
-  const [analyzerTab, setAnalyzerTab] = useState<'synergy' | 'speed'>('synergy');
+  const [analyzerTab, setAnalyzerTab] = useState<'synergy' | 'speed' | 'legality'>('synergy');
   const [hoveredType, setHoveredType] = useState<PokemonType | null>(null);
   const [pinnedType, setPinnedType] = useState<PokemonType | null>(null);
   const [useMegaTyping, setUseMegaTyping] = useState<boolean>(false);
   const [tailwindActive, setTailwindActive] = useState<boolean>(false);
   const [trickRoomActive, setTrickRoomActive] = useState<boolean>(false);
-  const legalityRef = useRef<HTMLDivElement | null>(null);
 
   const prefersReducedMotion = useReducedMotion();
   const settingReducedMotion = useAppStore((s) => s.settings.reducedMotion);
   const reducedMotion = Boolean(prefersReducedMotion || settingReducedMotion);
-
-  useEffect(() => {
-    if (!showLegalityPopover) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (legalityRef.current && !legalityRef.current.contains(event.target as Node)) {
-        setShowLegalityPopover(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setShowLegalityPopover(false);
-    };
-    window.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [showLegalityPopover]);
 
   useEffect(() => {
     if (!showAddModal && !showShowdownModal && !showAnalyzerDrawer) return;
@@ -838,24 +818,25 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
   const selectedSpecies = selectedObject ? POKEMON_ROSTER.find(s => s.id === selectedObject.speciesId) : null;
 
   return (
-    <div className="boxes-scene animate-in">
+    <div className="boxes-scene">
       <div className="boxes-header">
         <h2 className="boxes-title">
-          <Package size={28} /> Box & Team Manager
+          <Package size={24} /> Box &amp; Team Manager
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="boxes-header-actions">
           <button
             type="button"
-            className="btn-ghost flex items-center gap-2 border border-white/10"
+            className={`boxes-hdr-btn ${quickCopied ? 'is-copied' : ''}`}
             onClick={handleQuickExportPokepaste}
             disabled={currentTeamPokemon.length === 0}
             title="Copy active team as Showdown Pokepaste"
           >
-            {quickCopied ? <Check size={16} color="#34d399" /> : <Copy size={16} />}
+            {quickCopied ? <Check size={15} /> : <Copy size={15} />}
             {quickCopied ? 'Copied!' : 'Export Pokepaste'}
           </button>
-          <button 
-            className="btn-ghost flex items-center gap-2 border border-white/10"
+          <button
+            type="button"
+            className="boxes-hdr-btn"
             onClick={() => {
               setShowdownTab('import');
               setImportStatus(null);
@@ -863,10 +844,14 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
               setShowShowdownModal(true);
             }}
           >
-            <FileText size={16} /> Showdown Import / Export
+            <FileText size={15} /> Showdown Import / Export
           </button>
-          <button className="btn-primary" onClick={() => setShowAddModal(true)}>
-            <Plus size={18} /> Add to PC Box
+          <button
+            type="button"
+            className="boxes-hdr-btn primary"
+            onClick={() => setShowAddModal(true)}
+          >
+            <Plus size={16} /> Add to PC Box
           </button>
         </div>
       </div>
@@ -881,101 +866,91 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
               return (
                 <div key={idx} className={`team-tab ${isActive ? 'active' : ''}`} onClick={() => handleSelectTeam(idx)}>
                   {isEditing ? (
-                    <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+                    <div className="team-tab-edit-row" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="text"
                         value={newTeamNameInput}
                         onChange={(e) => setNewTeamNameInput(e.target.value)}
-                        className="input-base text-xs py-1 px-2"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleRenameTeam(idx);
+                          if (e.key === 'Escape') setEditingTeamNameIdx(null);
+                        }}
+                        className="team-tab-edit-input"
                         autoFocus
                       />
-                      <button className="text-accent-emerald font-bold text-xs" onClick={() => handleRenameTeam(idx)}>Save</button>
+                      <button type="button" className="team-tab-save" onClick={() => handleRenameTeam(idx)}>
+                        Save
+                      </button>
                     </div>
                   ) : (
                     <>
                       <Shield size={14} />
-                      {team.name}
-                      <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); setEditingTeamNameIdx(idx); setNewTeamNameInput(team.name); }}>
-                        <Edit2 size={12} />
-                      </button>
-                      {battleTeams.length > 1 && (
-                        <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); handleDeleteTeam(idx); }}>
-                          <Trash2 size={12} color="#f43f5e" />
+                      <span className="team-tab-name">{team.name}</span>
+                      <span className="team-tab-actions">
+                        <button
+                          type="button"
+                          className="team-tab-icon-btn"
+                          title="Rename Team"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingTeamNameIdx(idx);
+                            setNewTeamNameInput(team.name);
+                          }}
+                        >
+                          <Edit2 size={12} />
                         </button>
-                      )}
+                        {battleTeams.length > 1 && (
+                          <button
+                            type="button"
+                            className="team-tab-icon-btn danger"
+                            title="Delete Team"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteTeam(idx);
+                            }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </span>
                     </>
                   )}
                 </div>
               );
             })}
-            <button className="btn-ghost text-xs" onClick={handleCreateNewTeam}>
+            <button type="button" className="team-new-btn" onClick={handleCreateNewTeam}>
               <Plus size={14} /> New Team
             </button>
           </div>
 
-          {/* Squad Status & Interactive Reg M-C Legality Checklist Banner */}
-          <div
-            ref={legalityRef}
-            style={{
-              position: 'relative',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px',
-              padding: '8px 12px',
-              borderRadius: '10px',
-              background: 'rgba(15, 23, 42, 0.65)',
-              border: '1px solid rgba(255,255,255,0.08)',
-              marginBottom: '8px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '11px', fontWeight: 800, color: '#cbd5e1', letterSpacing: '0.04em', fontVariantNumeric: 'tabular-nums' }}>
+          {/* Compact Squad Status, Legality Trigger & Analyzer Launch */}
+          <div className="squad-status-bar">
+            <div className="squad-status-top">
+              <span className="squad-count-label tnum">
                 SQUAD ({currentTeamPokemon.length}/6)
               </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <div className="squad-status-pills">
                 {megaCapableCount > 0 && (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '2px 8px', borderRadius: '999px', fontSize: '10px', fontWeight: 800, background: 'rgba(232, 121, 249, 0.14)', border: '1px solid rgba(232, 121, 249, 0.4)', color: '#f0abfc' }}>
+                  <span className="squad-mega-pill tnum">
                     <Sparkles size={11} /> {megaCapableCount} Mega ({megaCapableCount > 1 ? '1/Battle' : 'Ready'})
                   </span>
                 )}
                 <button
                   type="button"
                   onClick={() => {
-                    setShowAnalyzerDrawer(false);
-                    setShowLegalityPopover((open) => !open);
+                    setAnalyzerTab('legality');
+                    setShowAnalyzerDrawer(true);
                   }}
-                  aria-expanded={showLegalityPopover}
+                  aria-expanded={showAnalyzerDrawer && analyzerTab === 'legality'}
                   aria-haspopup="dialog"
-                  title="Inspect Regulation M-C Legality Checklist"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    padding: '3px 9px',
-                    borderRadius: '999px',
-                    fontSize: '10px',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    background: regValidation.valid
+                  title="Inspect Regulation M-C Legality Checklist in Analyzer Drawer"
+                  className={`legality-trigger-pill ${
+                    regValidation.valid
                       ? regValidation.warnings.length > 0
-                        ? 'rgba(245, 158, 11, 0.16)'
-                        : 'rgba(16, 185, 129, 0.16)'
-                      : 'rgba(244, 63, 94, 0.18)',
-                    border: `1px solid ${
-                      regValidation.valid
-                        ? regValidation.warnings.length > 0
-                          ? 'rgba(245, 158, 11, 0.45)'
-                          : 'rgba(16, 185, 129, 0.45)'
-                        : 'rgba(244, 63, 94, 0.5)'
-                    }`,
-                    color: regValidation.valid
-                      ? regValidation.warnings.length > 0
-                        ? '#fcd34d'
-                        : '#34d399'
-                      : '#fda4af',
-                    boxShadow: showLegalityPopover ? '0 0 0 2px rgba(56, 189, 248, 0.28)' : 'none',
-                    transition: 'box-shadow 0.16s ease, filter 0.16s ease',
-                  }}
+                        ? 'warn'
+                        : 'pass'
+                      : 'fail'
+                  }`}
                 >
                   {regValidation.valid ? (
                     regValidation.warnings.length > 0 ? <AlertTriangle size={11} /> : <Check size={11} />
@@ -987,13 +962,6 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                       ? `Reg M-C Legal (${regValidation.warnings.length} Note${regValidation.warnings.length > 1 ? 's' : ''})`
                       : 'Reg M-C Legal'
                     : `Reg M-C: ${regValidation.errors.length} Issue${regValidation.errors.length > 1 ? 's' : ''}`}
-                  <ChevronDown
-                    size={11}
-                    style={{
-                      transform: showLegalityPopover ? 'rotate(180deg)' : 'rotate(0deg)',
-                      transition: reducedMotion ? 'none' : 'transform 0.18s ease',
-                    }}
-                  />
                 </button>
               </div>
             </div>
@@ -1001,277 +969,64 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
             <button
               type="button"
               onClick={() => {
-                setShowLegalityPopover(false);
-                setShowAnalyzerDrawer((open) => !open);
+                setAnalyzerTab('synergy');
+                setShowAnalyzerDrawer(true);
               }}
               aria-expanded={showAnalyzerDrawer}
               aria-haspopup="dialog"
-              title="Open 18-Type Defensive Synergy Heatmap & Lv. 50 Speed-Tier Ladder"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '8px',
-                width: '100%',
-                padding: '6px 10px',
-                borderRadius: '8px',
-                fontSize: '11px',
-                fontWeight: 800,
-                cursor: 'pointer',
-                background: showAnalyzerDrawer
-                  ? 'linear-gradient(90deg, rgba(99, 102, 241, 0.28) 0%, rgba(34, 211, 238, 0.24) 100%)'
-                  : 'linear-gradient(90deg, rgba(99, 102, 241, 0.15) 0%, rgba(34, 211, 238, 0.12) 100%)',
-                border: `1px solid ${showAnalyzerDrawer ? 'rgba(56, 189, 248, 0.6)' : 'rgba(99, 102, 241, 0.36)'}`,
-                color: '#e0f2fe',
-                boxShadow: showAnalyzerDrawer ? '0 0 0 2px rgba(56, 189, 248, 0.22)' : 'none',
-                transition: 'border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease',
-              }}
+              title="Open 18-Type Defensive Synergy Heatmap, Lv. 50 Speed-Tier Ladder & Legality Drawer"
+              className={`analyzer-launch-btn ${showAnalyzerDrawer ? 'is-open' : ''}`}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                <Activity size={13} color="#38bdf8" />
+              <span className="analyzer-launch-left">
+                <Activity size={13} />
                 Team Synergy &amp; Speed Tiers
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <span className="analyzer-launch-right">
                 {synergyAnalysis.criticalTypes.length > 0 ? (
-                  <span
-                    style={{
-                      padding: '1px 6px',
-                      borderRadius: '999px',
-                      fontSize: '9.5px',
-                      fontWeight: 800,
-                      background: 'rgba(244, 63, 94, 0.2)',
-                      border: '1px solid rgba(244, 63, 94, 0.45)',
-                      color: '#fda4af',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
+                  <span className="analyzer-risk-badge risk tnum">
                     {synergyAnalysis.criticalTypes.length} Risk{synergyAnalysis.criticalTypes.length > 1 ? 's' : ''}
                   </span>
                 ) : currentTeamPokemon.length > 0 ? (
-                  <span
-                    style={{
-                      padding: '1px 6px',
-                      borderRadius: '999px',
-                      fontSize: '9.5px',
-                      fontWeight: 800,
-                      background: 'rgba(16, 185, 129, 0.18)',
-                      border: '1px solid rgba(16, 185, 129, 0.4)',
-                      color: '#6ee7b7',
-                    }}
-                  >
-                    Covered
-                  </span>
+                  <span className="analyzer-risk-badge ok">Covered</span>
                 ) : null}
-                <Gauge size={12} color="#a5b4fc" />
+                <Gauge size={13} />
               </span>
             </button>
 
-            <AnimatePresence>
-              {showLegalityPopover && (
-                <motion.div
-                  role="dialog"
-                  aria-label="Regulation M-C Legality Checklist"
-                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.97 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
-                  transition={
-                    reducedMotion
-                      ? { duration: 0.01 }
-                      : { type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }
-                  }
-                  style={{
-                    position: 'absolute',
-                    top: 'calc(100% + 6px)',
-                    left: 0,
-                    right: 0,
-                    zIndex: 60,
-                    maxHeight: 'min(440px, 65vh)',
-                    overflowY: 'auto',
-                    overflowX: 'hidden',
-                    padding: '12px',
-                    borderRadius: '14px',
-                    background: 'rgba(11, 15, 32, 0.96)',
-                    border: '1px solid rgba(148, 163, 184, 0.24)',
-                    backdropFilter: 'blur(18px)',
-                    WebkitBackdropFilter: 'blur(18px)',
-                    boxShadow: '0 20px 44px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(56, 189, 248, 0.12)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', paddingBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-                    <span style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#e2e8f0' }}>
-                      Reg M-C Legality Checklist
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowLegalityPopover(false)}
-                      aria-label="Close legality checklist"
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: '#94a3b8',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        padding: '2px',
-                        borderRadius: '6px',
-                      }}
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
-                    {legalityChecklist.map((item) => {
-                      const iconColor =
-                        item.status === 'pass' ? '#34d399' : item.status === 'warn' ? '#fbbf24' : '#fb7185';
-                      const rowBg =
-                        item.status === 'pass'
-                          ? 'rgba(16, 185, 129, 0.08)'
-                          : item.status === 'warn'
-                            ? 'rgba(245, 158, 11, 0.1)'
-                            : 'rgba(244, 63, 94, 0.12)';
-                      const rowBorder =
-                        item.status === 'pass'
-                          ? 'rgba(16, 185, 129, 0.24)'
-                          : item.status === 'warn'
-                            ? 'rgba(245, 158, 11, 0.3)'
-                            : 'rgba(244, 63, 94, 0.34)';
-
-                      return (
-                        <div
-                          key={item.id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'flex-start',
-                            gap: '8px',
-                            padding: '7px 9px',
-                            borderRadius: '9px',
-                            background: rowBg,
-                            border: `1px solid ${rowBorder}`,
-                          }}
-                        >
-                          <span style={{ color: iconColor, flexShrink: 0, marginTop: '1px', display: 'inline-flex' }}>
-                            {item.status === 'pass' ? (
-                              <CheckCircle2 size={14} />
-                            ) : item.status === 'warn' ? (
-                              <AlertTriangle size={14} />
-                            ) : (
-                              <XCircle size={14} />
-                            )}
-                          </span>
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{ fontSize: '11px', fontWeight: 800, color: '#f1f5f9', lineHeight: 1.25 }}>
-                              {item.label}
-                            </div>
-                            {item.detailLines && item.detailLines.length > 0 ? (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', marginTop: '3px' }}>
-                                {item.detailLines.map((line, lineIdx) => (
-                                  <div
-                                    key={`${item.id}-line-${lineIdx}`}
-                                    style={{
-                                      fontSize: '10.5px',
-                                      color: '#fecdd3',
-                                      lineHeight: 1.35,
-                                      overflowWrap: 'anywhere',
-                                      wordBreak: 'break-word',
-                                    }}
-                                  >
-                                    {line}
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div
-                                style={{
-                                  fontSize: '10.5px',
-                                  color: '#cbd5e1',
-                                  lineHeight: 1.35,
-                                  marginTop: '2px',
-                                  overflowWrap: 'anywhere',
-                                  wordBreak: 'break-word',
-                                }}
-                              >
-                                {item.detail}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {(regValidation.errors.length > 0 || regValidation.warnings.length > 0) && (
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '5px', flexWrap: 'wrap' }}>
-                {regValidation.errors.map((err, idx) => (
-                  <span
-                    key={`err-${idx}`}
-                    title={err}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'flex-start',
-                      gap: '5px',
-                      maxWidth: '100%',
-                      padding: '3px 8px',
-                      borderRadius: '10px',
-                      fontSize: '10px',
-                      fontWeight: 700,
-                      lineHeight: 1.35,
-                      whiteSpace: 'normal',
-                      overflowWrap: 'anywhere',
-                      wordBreak: 'break-word',
-                      background: 'rgba(244, 63, 94, 0.14)',
-                      border: '1px solid rgba(244, 63, 94, 0.35)',
-                      color: '#fda4af',
-                    }}
-                  >
-                    <AlertTriangle size={10} style={{ flexShrink: 0, marginTop: '2px' }} />
-                    <span>{err}</span>
-                  </span>
-                ))}
-                {regValidation.warnings.map((warn, idx) => (
-                  <span
-                    key={`warn-${idx}`}
-                    title={warn}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'flex-start',
-                      gap: '5px',
-                      maxWidth: '100%',
-                      padding: '3px 8px',
-                      borderRadius: '10px',
-                      fontSize: '10px',
-                      fontWeight: 700,
-                      lineHeight: 1.35,
-                      whiteSpace: 'normal',
-                      overflowWrap: 'anywhere',
-                      wordBreak: 'break-word',
-                      background: 'rgba(245, 158, 11, 0.14)',
-                      border: '1px solid rgba(245, 158, 11, 0.35)',
-                      color: '#fcd34d',
-                    }}
-                  >
-                    <AlertTriangle size={10} style={{ flexShrink: 0, marginTop: '2px' }} />
-                    <span>{warn}</span>
-                  </span>
-                ))}
-              </div>
+            {regValidation.errors.length > 0 && (
+              <button
+                type="button"
+                className="legality-alert-strip"
+                title={regValidation.errors.join('\n')}
+                onClick={() => {
+                  setAnalyzerTab('legality');
+                  setShowAnalyzerDrawer(true);
+                }}
+              >
+                <span className="legality-alert-text">
+                  <AlertTriangle size={12} />
+                  <span>{regValidation.errors[0]}</span>
+                </span>
+                {regValidation.errors.length > 1 && (
+                  <span className="legality-alert-more tnum">+{regValidation.errors.length - 1} more</span>
+                )}
+              </button>
             )}
           </div>
 
-          <div className="glass-card team-slots-container">
+          <div className="team-slots-container">
             {[0, 1, 2, 3, 4, 5].map(slotIdx => {
               const pkmn = currentTeamPokemon[slotIdx];
               const spec = pkmn ? POKEMON_ROSTER.find(s => s.id === pkmn.speciesId) : null;
               const isSelected = selectedSlot?.location === 'TEAM' && selectedSlot.index === slotIdx;
               const isDragging = draggedSlot?.location === 'TEAM' && draggedSlot.index === slotIdx;
               const slotMotionTransition = reducedMotion
-                ? { duration: 0.01 }
+                ? INSTANT_TRANSITION
                 : {
-                    layout: { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 },
+                    layout: SNAP_SPRING,
                     opacity: { duration: 0.18 },
-                    y: { duration: 0.2, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
-                    scale: { duration: 0.2, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
+                    y: { duration: 0.2, ease: GLIDE_EASE },
+                    scale: { duration: 0.2, ease: GLIDE_EASE },
                   };
 
               if (pkmn && spec) {
@@ -1284,7 +1039,7 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                     transition={slotMotionTransition}
                   >
                     <div
-                      className={`team-slot ${isSelected ? 'selected' : ''} ${isDragging ? 'opacity-50' : ''}`}
+                      className={`team-slot ${isSelected ? 'selected' : ''} ${isDragging ? 'is-dragging' : ''}`}
                       onClick={() => handleSlotClick('TEAM', slotIdx, pkmn.id)}
                       draggable
                       onDragStart={(e) => handleDragStart(e, 'TEAM', slotIdx, pkmn.id)}
@@ -1293,39 +1048,26 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                       onDragEnd={handleDragEnd}
                     >
                       <img src={spec.spriteUrl} alt={spec.name} className="slot-sprite" draggable={false} />
-                      <div className="slot-info" style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                          <div className="slot-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div className="slot-info">
+                        <div className="slot-top-row">
+                          <div className="slot-name">
                             {pkmn.nickname || spec.name}
                           </div>
                           {onTrainPokemon && (
                             <button
                               type="button"
+                              className="slot-train-btn"
                               title="Train SP & Moves"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onTrainPokemon(pkmn.id);
-                              }}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                padding: '2px 7px',
-                                borderRadius: '6px',
-                                fontSize: '10px',
-                                fontWeight: 700,
-                                background: 'rgba(56, 189, 248, 0.14)',
-                                border: '1px solid rgba(56, 189, 248, 0.35)',
-                                color: '#38bdf8',
-                                cursor: 'pointer',
-                                flexShrink: 0,
                               }}
                             >
                               <Dumbbell size={11} /> Train
                             </button>
                           )}
                         </div>
-                        <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                        <div className="slot-meta-sub">
                           {pkmn.ability} · {pkmn.nature}
                         </div>
                         <div className="slot-item" onClick={(e) => e.stopPropagation()}>
@@ -1372,25 +1114,24 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
 
         {/* BOX PANE */}
         <div className="box-pane">
-          <div className="glass-card flex-1 flex flex-col gap-4">
-            <div className="box-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div className="box-storage-card">
+            <div className="box-header">
               <div>
-                <h3 className="font-bold text-lg">PC Storage ({pcBox.length})</h3>
-                <p className="text-xs text-muted">Select or Drag a Pokémon to a team slot to swap.</p>
+                <h3>PC Storage (<span className="tnum">{pcBox.length}</span>)</h3>
+                <p>Select or Drag a Pokémon to a team slot to swap.</p>
               </div>
-              <div style={{ position: 'relative' }}>
-                <Search size={14} style={{ position: 'absolute', left: '0.5rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+              <div className="box-search-wrap">
+                <Search size={14} className="box-search-icon" />
                 <input
                   type="text"
                   placeholder="Search PC Box..."
                   value={boxSearchQuery}
                   onChange={e => setBoxSearchQuery(e.target.value)}
-                  className="input-base"
-                  style={{ paddingLeft: '1.75rem', fontSize: '0.75rem', width: '200px' }}
+                  className="box-search-input"
                 />
               </div>
             </div>
-            
+
             <div className="box-grid">
               {pcBox.filter(pkmn => {
                 if (!boxSearchQuery.trim()) return true;
@@ -1407,46 +1148,51 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                 const isDragging = draggedSlot?.location === 'BOX' && draggedSlot.id === pkmn.id;
 
                 return (
-                  <div 
-                    key={pkmn.id} 
-                    className={`box-mon ${isSelected ? 'selected' : ''} ${isDragging ? 'opacity-50 scale-95' : ''}`} 
-                    onClick={() => handleSlotClick('BOX', undefined, pkmn.id)}
-                    draggable
-                    onDragStart={(e) => handleDragStart(e, 'BOX', undefined, pkmn.id)}
-                    onDragOver={handleDragOver}
-                    onDrop={(e) => handleDrop(e, 'BOX', undefined, pkmn.id)}
-                    onDragEnd={handleDragEnd}
+                  <motion.div
+                    key={pkmn.id}
+                    layout={reducedMotion ? false : 'position'}
+                    transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
                   >
-                    <img src={spec?.spriteUrl} alt={spec?.name} className="box-mon-sprite" draggable={false} />
-                    <span className="box-mon-name">{pkmn.nickname || spec?.name}</span>
-                    {pkmn.item !== 'none' && <div className="box-mon-item-indicator">•</div>}
-                  </div>
+                    <div
+                      className={`box-mon ${isSelected ? 'selected' : ''} ${isDragging ? 'is-dragging' : ''}`}
+                      onClick={() => handleSlotClick('BOX', undefined, pkmn.id)}
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, 'BOX', undefined, pkmn.id)}
+                      onDragOver={handleDragOver}
+                      onDrop={(e) => handleDrop(e, 'BOX', undefined, pkmn.id)}
+                      onDragEnd={handleDragEnd}
+                    >
+                      <img src={spec?.spriteUrl} alt={spec?.name} className="box-mon-sprite" draggable={false} />
+                      <span className="box-mon-name">{pkmn.nickname || spec?.name}</span>
+                      {pkmn.item !== 'none' && <div className="box-mon-item-indicator" aria-hidden />}
+                    </div>
+                  </motion.div>
                 );
               })}
             </div>
           </div>
 
           {/* Action Bar / Inspector */}
-          <div className="action-bar glass-panel" style={{ flexWrap: 'wrap', gap: '12px' }}>
+          <div className="action-bar">
             {selectedObject && selectedSpecies ? (
               <>
-                <div className="selected-mon-preview" style={{ gap: '12px' }}>
-                  <img src={selectedSpecies.spriteUrl} alt={selectedSpecies.name} className="w-12 h-12 object-contain" />
+                <div className="selected-mon-preview">
+                  <img src={selectedSpecies.spriteUrl} alt={selectedSpecies.name} className="selected-mon-sprite" />
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span className="font-bold">{selectedObject.nickname || selectedSpecies.name}</span>
-                      <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', background: selectedSlot?.location === 'TEAM' ? 'rgba(56, 189, 248, 0.16)' : 'rgba(148, 163, 184, 0.16)', color: selectedSlot?.location === 'TEAM' ? '#38bdf8' : '#cbd5e1' }}>
+                    <div className="selected-mon-head">
+                      <span className="selected-mon-name">{selectedObject.nickname || selectedSpecies.name}</span>
+                      <span className={`selected-loc-pill ${selectedSlot?.location === 'TEAM' ? 'in-team' : ''}`}>
                         {selectedSlot?.location === 'TEAM' ? 'In Squad' : 'PC Box'}
                       </span>
                     </div>
-                    <div className="text-xs text-muted" style={{ marginTop: '2px' }}>
+                    <div className="selected-mon-moves">
                       {selectedObject.ability} · {selectedObject.nature} · {(selectedObject.moves || []).slice(0, 4).map((m) => MOVES_DATABASE[m]?.name || m).join(' / ')}
                     </div>
                   </div>
                 </div>
-                
-                <div className="flex items-center gap-3" style={{ flexWrap: 'wrap' }}>
-                  <div style={{ width: '190px' }}>
+
+                <div className="action-bar-controls">
+                  <div className="action-bar-item-wrap">
                     <ItemSelect
                       value={selectedObject.item}
                       onChange={(itemId) => handleItemChange(selectedObject.id, selectedSlot!.location, itemId)}
@@ -1464,24 +1210,23 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                   {onTrainPokemon && (
                     <button
                       type="button"
-                      className="btn-primary"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '12px' }}
+                      className="btn-primary action-train-btn"
                       onClick={() => onTrainPokemon(selectedObject.id)}
                     >
-                      <Dumbbell size={15} /> Train SP & Moves
+                      <Dumbbell size={15} /> Train SP &amp; Moves
                     </button>
                   )}
-                  
+
                   {selectedSlot?.location === 'BOX' && (
-                    <button className="btn-danger" onClick={() => handleDeleteFromBox(selectedObject.id)}>
+                    <button type="button" className="btn-danger" onClick={() => handleDeleteFromBox(selectedObject.id)}>
                       <Trash2 size={16} /> Delete
                     </button>
                   )}
                 </div>
               </>
             ) : (
-              <div className="text-sm text-muted px-2 w-full text-center">
-                Select a Pokémon to inspect moves, change held item, or jump to SP & Move Training.
+              <div className="action-bar-hint">
+                Select a Pokémon to inspect moves, change held item, or jump to SP &amp; Move Training.
               </div>
             )}
           </div>
@@ -1493,52 +1238,48 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
         {showAddModal && (
           <motion.div
             key="boxes-add-modal"
-            className="modal-overlay"
-            style={{ animation: 'none' }}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: reducedMotion ? 0.01 : 0.18 }}
+            className="modal-overlay tb-motion-modal"
+            variants={reducedMotion ? undefined : MODAL_BACKDROP}
+            initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+            animate={reducedMotion ? { opacity: 1 } : 'show'}
+            exit={reducedMotion ? { opacity: 0 } : 'exit'}
+            transition={reducedMotion ? INSTANT_TRANSITION : undefined}
             onClick={() => setShowAddModal(false)}
           >
             <motion.div
-              className="modal-content"
-              style={{ animation: 'none' }}
-              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
-              transition={
-                reducedMotion
-                  ? { duration: 0.01 }
-                  : { type: 'spring', stiffness: 420, damping: 32, mass: 0.85 }
-              }
+              className="modal-content tb-motion-modal"
+              variants={reducedMotion ? undefined : MODAL_PANEL}
+              initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+              animate={reducedMotion ? { opacity: 1 } : 'show'}
+              exit={reducedMotion ? { opacity: 0 } : 'exit'}
+              transition={reducedMotion ? INSTANT_TRANSITION : undefined}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="modal-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '12px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div className="modal-header modal-head-stack">
+                <div className="modal-head-row">
                   <div>
-                    <h3 className="font-bold text-xl">Add to PC Box — Regulation M-C Roster ({POKEMON_ROSTER.length})</h3>
-                    <p className="text-sm text-muted">Select a Pokémon from the official Regulation M-C Dex</p>
+                    <h3 className="modal-title">Add to PC Box — Regulation M-C Roster (<span className="tnum">{POKEMON_ROSTER.length}</span>)</h3>
+                    <p className="modal-subtitle">Select a Pokémon from the official Regulation M-C Dex</p>
                   </div>
-                  <div className="flex items-center gap-4">
-                    <div className="relative">
-                      <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+                  <div className="modal-head-controls">
+                    <div className="modal-search-wrap">
+                      <Search size={15} className="modal-search-icon" />
                       <input
                         type="text"
                         placeholder="Search name or type..."
                         value={rosterSearchQuery}
                         onChange={e => setRosterSearchQuery(e.target.value)}
-                        className="input-base pl-9 w-64"
+                        className="modal-search-input"
                       />
                     </div>
-                    <button className="btn-ghost" onClick={() => setShowAddModal(false)}>
-                      <X size={24} />
+                    <button type="button" className="btn-ghost" onClick={() => setShowAddModal(false)}>
+                      <X size={20} />
                     </button>
                   </div>
                 </div>
 
                 {/* Quick Filter Pills */}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                <div className="roster-filter-row">
                   {ROSTER_FILTERS.map((f) => {
                     const active = rosterFilter === f;
                     return (
@@ -1546,16 +1287,7 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                         key={f}
                         type="button"
                         onClick={() => setRosterFilter(f)}
-                        style={{
-                          padding: '4px 10px',
-                          borderRadius: '999px',
-                          fontSize: '11px',
-                          fontWeight: 800,
-                          background: active ? 'rgba(56, 189, 248, 0.22)' : 'rgba(255,255,255,0.06)',
-                          border: `1px solid ${active ? '#38bdf8' : 'rgba(255,255,255,0.12)'}`,
-                          color: active ? '#e0f2fe' : '#94a3b8',
-                          cursor: 'pointer',
-                        }}
+                        className={`roster-filter-pill ${active ? 'active' : ''}`}
                       >
                         {f === 'ALL' ? 'All' : f === 'MEGA' ? '✦ Mega Capable' : f}
                       </button>
@@ -1563,8 +1295,8 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                   })}
                 </div>
               </div>
-              
-              <div className="modal-body box-grid p-2">
+
+              <div className="modal-body box-grid modal-roster-grid">
                 {POKEMON_ROSTER.filter(spec => {
                   if (rosterFilter === 'MEGA' && !spec.megaForm) return false;
                   if (rosterFilter !== 'ALL' && rosterFilter !== 'MEGA' && !(spec.types as string[]).includes(rosterFilter)) return false;
@@ -1575,9 +1307,9 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                   <div key={spec.id} className="box-mon" onClick={() => handleAddFromRoster(spec.id)}>
                     <img src={spec.spriteUrl} alt={spec.name} className="box-mon-sprite" />
                     <span className="box-mon-name">{spec.name}</span>
-                    <div className="flex gap-1 mt-1 justify-center w-full">
+                    <div className="roster-mon-types">
                       {spec.types.slice(0, 2).map(t => (
-                        <span key={t} className={`type-badge type-${t.toLowerCase()} text-[8px] px-1 py-0.5`}>{t}</span>
+                        <span key={t} className={`type-badge type-${t.toLowerCase()} roster-type-pill`}>{t}</span>
                       ))}
                     </div>
                   </div>
@@ -1593,245 +1325,240 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
         {showShowdownModal && (
           <motion.div
             key="boxes-showdown-modal"
-            className="modal-overlay"
-            style={{ animation: 'none' }}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: reducedMotion ? 0.01 : 0.18 }}
+            className="modal-overlay tb-motion-modal"
+            variants={reducedMotion ? undefined : MODAL_BACKDROP}
+            initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+            animate={reducedMotion ? { opacity: 1 } : 'show'}
+            exit={reducedMotion ? { opacity: 0 } : 'exit'}
+            transition={reducedMotion ? INSTANT_TRANSITION : undefined}
             onClick={() => setShowShowdownModal(false)}
           >
             <motion.div
-              className="modal-content max-w-2xl w-full"
-              style={{ animation: 'none' }}
-              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
-              transition={
-                reducedMotion
-                  ? { duration: 0.01 }
-                  : { type: 'spring', stiffness: 420, damping: 32, mass: 0.85 }
-              }
+              className="modal-content tb-motion-modal is-compact"
+              variants={reducedMotion ? undefined : MODAL_PANEL}
+              initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+              animate={reducedMotion ? { opacity: 1 } : 'show'}
+              exit={reducedMotion ? { opacity: 0 } : 'exit'}
+              transition={reducedMotion ? INSTANT_TRANSITION : undefined}
               onClick={(e) => e.stopPropagation()}
             >
-            <div className="modal-header">
-              <div className="flex items-center gap-3">
-                <FileText size={22} className="text-primary" />
-                <div>
-                  <h3 className="font-bold text-xl">Pokémon Showdown Integration</h3>
-                  <p className="text-xs text-muted">Import PokéPastes or export your battle team to Showdown format</p>
-                </div>
-              </div>
-              <button className="btn-ghost" onClick={() => setShowShowdownModal(false)}>
-                <X size={24} />
-              </button>
-            </div>
-
-            {/* Tab switchers */}
-            <div className="flex border-b border-white/10 px-6 pt-2 gap-4">
-              <button
-                className={`pb-3 text-sm font-bold flex items-center gap-2 border-b-2 transition-all ${
-                  showdownTab === 'import'
-                    ? 'border-primary text-primary'
-                    : 'border-transparent text-muted hover:text-white'
-                }`}
-                onClick={() => { setShowdownTab('import'); setImportStatus(null); }}
-              >
-                <Upload size={16} /> Import Paste
-              </button>
-              <button
-                className={`pb-3 text-sm font-bold flex items-center gap-2 border-b-2 transition-all ${
-                  showdownTab === 'export'
-                    ? 'border-primary text-primary'
-                    : 'border-transparent text-muted hover:text-white'
-                }`}
-                onClick={() => { setShowdownTab('export'); setCopiedExport(false); }}
-              >
-                <Download size={16} /> Export Team ({currentTeam.name})
-              </button>
-            </div>
-
-            <div className="modal-body p-6 flex flex-col gap-4">
-              {showdownTab === 'import' ? (
-                <>
-                  <p className="text-xs text-muted">
-                    Paste standard Pokémon Showdown export text or PokéPaste below. 
-                    EVs will automatically scale to the 0–32 system, moves will be validated, and species outside the 74-mon Regulation M-C roster will be reported.
-                  </p>
-                  
-                  <textarea
-                    rows={10}
-                    value={showdownPasteInput}
-                    onChange={(e) => setShowdownPasteInput(e.target.value)}
-                    placeholder={`Rillaboom @ Miracle Seed\nAbility: Grassy Surge\nLevel: 50\nEVs: 252 HP / 252 Atk / 4 Def\nAdamant Nature\n- Grassy Glide\n- Wood Hammer\n- Fake Out\n- Protect\n\nKingambit @ Leftovers\nAbility: Supreme Overlord\nLevel: 50\nEVs: 252 HP / 252 Atk / 4 SpD\nAdamant Nature\n- Sucker Punch\n- Kowtow Cleave\n- Iron Head\n- Swords Dance`}
-                    className="input-base font-mono text-xs p-3 leading-relaxed w-full resize-none bg-black/40 border border-white/10 rounded-lg text-slate-200"
-                  />
-
-                  {/* Feedback / status banner */}
-                  {importStatus && (
-                    <div className="flex flex-col gap-2 p-3 rounded-lg text-xs bg-black/30 border border-white/10">
-                      {importStatus.successCount !== undefined && importStatus.successCount > 0 && (
-                        <div className="text-emerald-400 font-bold flex items-center gap-2">
-                          <Check size={16} /> Successfully parsed and imported {importStatus.successCount} Pokémon!
-                        </div>
-                      )}
-                      {importStatus.error && (
-                        <div className="text-rose-400 font-bold flex items-center gap-2">
-                          <AlertTriangle size={16} /> {importStatus.error}
-                        </div>
-                      )}
-                      {importStatus.skipped && importStatus.skipped.length > 0 && (
-                        <div className="text-amber-400 flex flex-col gap-1">
-                          <span className="font-bold">Skipped (Not in Regulation M-C Roster):</span>
-                          <ul className="list-disc pl-5 text-slate-300">
-                            {importStatus.skipped.map((s, idx) => (
-                              <li key={idx}>{s}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {importStatus.warnings && importStatus.warnings.length > 0 && (
-                        <div className="text-blue-300 flex flex-col gap-1">
-                          <span className="font-bold">Adjustments:</span>
-                          <ul className="list-disc pl-5 text-slate-300">
-                            {importStatus.warnings.map((w, idx) => (
-                              <li key={idx}>{w}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-end gap-3 pt-2">
-                    <button
-                      className="btn-ghost"
-                      onClick={() => setShowShowdownModal(false)}
-                    >
-                      Close
-                    </button>
-                    <button
-                      className="btn-secondary"
-                      onClick={() => {
-                        setImportStatus(null);
-                        if (!showdownPasteInput.trim()) {
-                          setImportStatus({ error: 'Paste is empty. Please paste your Pokémon Showdown export text.' });
-                          return;
-                        }
-                        const result = parseShowdownText(showdownPasteInput);
-                        if (result.pokemon.length === 0) {
-                          setImportStatus({
-                            error: 'No valid Pokémon found in the paste. Note: only Pokémon in the Regulation M-C roster can be imported.',
-                            skipped: result.skipped,
-                            warnings: result.warnings
-                          });
-                          return;
-                        }
-                        onUpdatePcBox([...pcBox, ...result.pokemon]);
-                        setImportStatus({
-                          successCount: result.pokemon.length,
-                          warnings: result.warnings,
-                          skipped: result.skipped
-                        });
-                      }}
-                    >
-                      Import into PC Box
-                    </button>
-                    <button
-                      className="btn-primary"
-                      onClick={() => {
-                        setImportStatus(null);
-                        if (!showdownPasteInput.trim()) {
-                          setImportStatus({ error: 'Paste is empty. Please paste your Pokémon Showdown export text.' });
-                          return;
-                        }
-                        const result = parseShowdownText(showdownPasteInput);
-                        if (result.pokemon.length === 0) {
-                          setImportStatus({
-                            error: 'No valid Pokémon found in the paste. Note: only Pokémon in the Regulation M-C roster can be imported.',
-                            skipped: result.skipped,
-                            warnings: result.warnings
-                          });
-                          return;
-                        }
-                        const teamMons = result.pokemon.slice(0, 6);
-                        const excessMons = result.pokemon.slice(6);
-                        const newTeam: PlayerTeam = {
-                          playerId: 'player',
-                          name: `Showdown Team ${battleTeams.length + 1}`,
-                          pokemon: teamMons
-                        };
-                        const nextTeams = [...battleTeams, newTeam];
-                        setBattleTeams(nextTeams);
-                        setActiveTeamIdx(nextTeams.length - 1);
-                        syncTeamState(teamMons, nextTeams);
-                        if (excessMons.length > 0) {
-                          onUpdatePcBox([...pcBox, ...excessMons]);
-                        }
-                        setImportStatus({
-                          successCount: result.pokemon.length,
-                          warnings: result.warnings,
-                          skipped: result.skipped
-                        });
-                      }}
-                    >
-                      Import as New Battle Team
-                    </button>
+              <div className="modal-header">
+                <div className="showdown-head-left">
+                  <FileText size={20} className="showdown-head-icon" />
+                  <div>
+                    <h3 className="modal-title">Pokémon Showdown Integration</h3>
+                    <p className="modal-subtitle">Import PokéPastes or export your battle team to Showdown format</p>
                   </div>
-                </>
-              ) : (
-                <>
-                  <p className="text-xs text-muted">
-                    This text can be pasted directly into Pokémon Showdown's teambuilder or PokéPaste.
-                  </p>
+                </div>
+                <button type="button" className="btn-ghost" onClick={() => setShowShowdownModal(false)}>
+                  <X size={20} />
+                </button>
+              </div>
 
-                  <textarea
-                    rows={12}
-                    readOnly
-                    value={exportTeamToShowdown(currentTeamPokemon) || '// No Pokémon in the active team to export.'}
-                    className="input-base font-mono text-xs p-3 leading-relaxed w-full resize-none bg-black/40 border border-white/10 rounded-lg text-slate-200"
-                  />
+              {/* Tab switchers */}
+              <div className="showdown-tabs">
+                <button
+                  type="button"
+                  className={`showdown-tab ${showdownTab === 'import' ? 'active' : ''}`}
+                  onClick={() => { setShowdownTab('import'); setImportStatus(null); }}
+                >
+                  <Upload size={15} /> Import Paste
+                </button>
+                <button
+                  type="button"
+                  className={`showdown-tab ${showdownTab === 'export' ? 'active' : ''}`}
+                  onClick={() => { setShowdownTab('export'); setCopiedExport(false); }}
+                >
+                  <Download size={15} /> Export Team ({currentTeam.name})
+                </button>
+              </div>
 
-                  <div className="flex items-center justify-between pt-2">
-                    <span className="text-xs text-muted">
-                      {currentTeamPokemon.length} Pokémon exported from "{currentTeam.name}"
-                    </span>
-                    <div className="flex items-center gap-3">
+              <div className="modal-body showdown-body">
+                {showdownTab === 'import' ? (
+                  <>
+                    <p className="showdown-help">
+                      Paste standard Pokémon Showdown export text or PokéPaste below.
+                      EVs will automatically scale to the 0–32 system, moves will be validated, and species outside the 74-mon Regulation M-C roster will be reported.
+                    </p>
+
+                    <textarea
+                      rows={10}
+                      value={showdownPasteInput}
+                      onChange={(e) => setShowdownPasteInput(e.target.value)}
+                      placeholder={`Rillaboom @ Miracle Seed\nAbility: Grassy Surge\nLevel: 50\nEVs: 252 HP / 252 Atk / 4 Def\nAdamant Nature\n- Grassy Glide\n- Wood Hammer\n- Fake Out\n- Protect\n\nKingambit @ Leftovers\nAbility: Supreme Overlord\nLevel: 50\nEVs: 252 HP / 252 Atk / 4 SpD\nAdamant Nature\n- Sucker Punch\n- Kowtow Cleave\n- Iron Head\n- Swords Dance`}
+                      className="showdown-textarea"
+                    />
+
+                    {/* Feedback / status banner */}
+                    {importStatus && (
+                      <div className="showdown-status">
+                        {importStatus.successCount !== undefined && importStatus.successCount > 0 && (
+                          <div className="showdown-status-row pass">
+                            <Check size={15} /> Successfully parsed and imported {importStatus.successCount} Pokémon!
+                          </div>
+                        )}
+                        {importStatus.error && (
+                          <div className="showdown-status-row fail">
+                            <AlertTriangle size={15} /> {importStatus.error}
+                          </div>
+                        )}
+                        {importStatus.skipped && importStatus.skipped.length > 0 && (
+                          <div className="showdown-status-group">
+                            <span className="showdown-status-heading warn">Skipped (Not in Regulation M-C Roster):</span>
+                            <ul className="showdown-status-list">
+                              {importStatus.skipped.map((s, idx) => (
+                                <li key={idx}>{s}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {importStatus.warnings && importStatus.warnings.length > 0 && (
+                          <div className="showdown-status-group">
+                            <span className="showdown-status-heading info">Adjustments:</span>
+                            <ul className="showdown-status-list">
+                              {importStatus.warnings.map((w, idx) => (
+                                <li key={idx}>{w}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="showdown-footer is-end">
                       <button
+                        type="button"
                         className="btn-ghost"
                         onClick={() => setShowShowdownModal(false)}
                       >
                         Close
                       </button>
                       <button
-                        className="btn-primary flex items-center gap-2"
-                        onClick={async () => {
-                          const text = exportTeamToShowdown(currentTeamPokemon);
-                          if (!text) return;
-                          try {
-                            await navigator.clipboard.writeText(text);
-                            setCopiedExport(true);
-                            setTimeout(() => setCopiedExport(false), 2500);
-                          } catch {
-                            // clipboard fallback
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setImportStatus(null);
+                          if (!showdownPasteInput.trim()) {
+                            setImportStatus({ error: 'Paste is empty. Please paste your Pokémon Showdown export text.' });
+                            return;
                           }
+                          const result = parseShowdownText(showdownPasteInput);
+                          if (result.pokemon.length === 0) {
+                            setImportStatus({
+                              error: 'No valid Pokémon found in the paste. Note: only Pokémon in the Regulation M-C roster can be imported.',
+                              skipped: result.skipped,
+                              warnings: result.warnings
+                            });
+                            return;
+                          }
+                          onUpdatePcBox([...pcBox, ...result.pokemon]);
+                          setImportStatus({
+                            successCount: result.pokemon.length,
+                            warnings: result.warnings,
+                            skipped: result.skipped
+                          });
                         }}
-                        disabled={currentTeamPokemon.length === 0}
                       >
-                        {copiedExport ? <Check size={16} /> : <Copy size={16} />}
-                        {copiedExport ? 'Copied to Clipboard!' : 'Copy to Clipboard'}
+                        Import into PC Box
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => {
+                          setImportStatus(null);
+                          if (!showdownPasteInput.trim()) {
+                            setImportStatus({ error: 'Paste is empty. Please paste your Pokémon Showdown export text.' });
+                            return;
+                          }
+                          const result = parseShowdownText(showdownPasteInput);
+                          if (result.pokemon.length === 0) {
+                            setImportStatus({
+                              error: 'No valid Pokémon found in the paste. Note: only Pokémon in the Regulation M-C roster can be imported.',
+                              skipped: result.skipped,
+                              warnings: result.warnings
+                            });
+                            return;
+                          }
+                          const teamMons = result.pokemon.slice(0, 6);
+                          const excessMons = result.pokemon.slice(6);
+                          const newTeam: PlayerTeam = {
+                            playerId: 'player',
+                            name: `Showdown Team ${battleTeams.length + 1}`,
+                            pokemon: teamMons
+                          };
+                          const nextTeams = [...battleTeams, newTeam];
+                          setBattleTeams(nextTeams);
+                          setActiveTeamIdx(nextTeams.length - 1);
+                          syncTeamState(teamMons, nextTeams);
+                          if (excessMons.length > 0) {
+                            onUpdatePcBox([...pcBox, ...excessMons]);
+                          }
+                          setImportStatus({
+                            successCount: result.pokemon.length,
+                            warnings: result.warnings,
+                            skipped: result.skipped
+                          });
+                        }}
+                      >
+                        Import as New Battle Team
                       </button>
                     </div>
-                  </div>
-                </>
-              )}
-            </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="showdown-help">
+                      This text can be pasted directly into Pokémon Showdown's teambuilder or PokéPaste.
+                    </p>
+
+                    <textarea
+                      rows={12}
+                      readOnly
+                      value={exportTeamToShowdown(currentTeamPokemon) || '// No Pokémon in the active team to export.'}
+                      className="showdown-textarea"
+                    />
+
+                    <div className="showdown-footer">
+                      <span className="showdown-footer-meta tnum">
+                        {currentTeamPokemon.length} Pokémon exported from "{currentTeam.name}"
+                      </span>
+                      <div className="showdown-footer-actions">
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          onClick={() => setShowShowdownModal(false)}
+                        >
+                          Close
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          onClick={async () => {
+                            const text = exportTeamToShowdown(currentTeamPokemon);
+                            if (!text) return;
+                            try {
+                              await navigator.clipboard.writeText(text);
+                              setCopiedExport(true);
+                              setTimeout(() => setCopiedExport(false), 2500);
+                            } catch {
+                              // clipboard fallback
+                            }
+                          }}
+                          disabled={currentTeamPokemon.length === 0}
+                        >
+                          {copiedExport ? <Check size={15} /> : <Copy size={15} />}
+                          {copiedExport ? 'Copied to Clipboard!' : 'Copy to Clipboard'}
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </motion.div>
           </motion.div>
-        </motion.div>
-      )}
+        )}
       </AnimatePresence>
 
-      {/* Track C: Team Synergy & Lv. 50 Speed-Tier Analyzer Slide-Over Drawer */}
+      {/* Track C: Team Synergy, Speed Tiers & Regulation M-C Legality Drawer */}
       <AnimatePresence>
         {showAnalyzerDrawer && (() => {
           const activeInspectType: PokemonType =
@@ -1839,147 +1566,72 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
           const activeInspectRow =
             synergyAnalysis.rows.find((r) => r.type === activeInspectType) ??
             synergyAnalysis.rows[0];
-          const inspectColor = TYPE_COLORS[activeInspectRow.type] || '#94a3b8';
+          const inspectColor = TYPE_COLORS[activeInspectRow.type] || '#38bdf8';
+          const legalityBadgeTone = !regValidation.valid
+            ? 'risk'
+            : regValidation.warnings.length > 0
+              ? 'info'
+              : 'pass';
+          const legalityBadgeText = !regValidation.valid
+            ? `${regValidation.errors.length}`
+            : regValidation.warnings.length > 0
+              ? `${regValidation.warnings.length}`
+              : 'PASS';
 
           return (
             <motion.div
               key="team-analyzer-backdrop"
+              className="tb-drawer-backdrop"
               variants={reducedMotion ? undefined : MODAL_BACKDROP}
               initial={reducedMotion ? { opacity: 0 } : 'hidden'}
               animate={reducedMotion ? { opacity: 1 } : 'show'}
               exit={reducedMotion ? { opacity: 0 } : 'exit'}
               transition={reducedMotion ? INSTANT_TRANSITION : undefined}
               onClick={() => setShowAnalyzerDrawer(false)}
-              style={{
-                position: 'fixed',
-                inset: 0,
-                zIndex: 1000,
-                display: 'flex',
-                justifyContent: 'flex-end',
-                background: 'rgba(4, 7, 18, 0.72)',
-                backdropFilter: 'blur(8px)',
-                WebkitBackdropFilter: 'blur(8px)',
-              }}
             >
               <motion.aside
                 role="dialog"
                 aria-modal="true"
-                aria-label="Team Synergy and Speed Tiers Analyzer"
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: '100%' }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: '100%' }}
-                transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
+                aria-label="Team Synergy, Speed Tiers, and Legality Analyzer"
+                className="tb-drawer-panel"
+                variants={reducedMotion ? undefined : DRAWER_PANEL}
+                initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+                animate={reducedMotion ? { opacity: 1 } : 'show'}
+                exit={reducedMotion ? { opacity: 0 } : 'exit'}
+                transition={reducedMotion ? INSTANT_TRANSITION : undefined}
                 onClick={(e) => e.stopPropagation()}
-                style={{
-                  width: 'min(760px, calc(100vw - 20px))',
-                  height: '100%',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  background:
-                    'linear-gradient(180deg, rgba(13, 18, 38, 0.96) 0%, rgba(9, 13, 28, 0.98) 100%)',
-                  borderLeft: '1px solid rgba(148, 163, 184, 0.24)',
-                  boxShadow: '-24px 0 80px rgba(0, 0, 0, 0.78)',
-                  backdropFilter: 'blur(24px)',
-                  WebkitBackdropFilter: 'blur(24px)',
-                  overflow: 'hidden',
-                }}
               >
                 {/* Drawer Header */}
-                <div
-                  style={{
-                    padding: '18px 22px 14px',
-                    borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-                    background: 'rgba(255, 255, 255, 0.02)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '12px',
-                    flexShrink: 0,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      <div
-                        style={{
-                          width: '36px',
-                          height: '36px',
-                          borderRadius: '10px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          background:
-                            'linear-gradient(135deg, rgba(99, 102, 241, 0.28) 0%, rgba(34, 211, 238, 0.22) 100%)',
-                          border: '1px solid rgba(56, 189, 248, 0.4)',
-                          color: '#38bdf8',
-                          flexShrink: 0,
-                        }}
-                      >
+                <div className="tb-drawer-header">
+                  <div className="tb-drawer-title-row">
+                    <div className="tb-drawer-title-left">
+                      <div className="tb-drawer-icon">
                         <Activity size={18} />
                       </div>
-                      <div style={{ minWidth: 0 }}>
-                        <h3
-                          style={{
-                            margin: 0,
-                            fontSize: '17px',
-                            fontWeight: 800,
-                            color: '#f8fafc',
-                            lineHeight: 1.2,
-                          }}
-                        >
-                          Team Synergy &amp; Speed Tiers
-                        </h3>
-                        <p
-                          style={{
-                            margin: '2px 0 0',
-                            fontSize: '11.5px',
-                            color: '#94a3b8',
-                            fontVariantNumeric: 'tabular-nums',
-                          }}
-                        >
+                      <div>
+                        <h3 className="tb-drawer-title">Squad Analyzer &amp; Legality</h3>
+                        <p className="tb-drawer-sub tnum">
                           {currentTeam.name} · {currentTeamPokemon.length}/6 Active Squad · Regulation Set M-C (Lv. 50)
                         </p>
                       </div>
                     </div>
                     <button
                       type="button"
+                      className="tb-drawer-close"
                       onClick={() => setShowAnalyzerDrawer(false)}
-                      aria-label="Close Team Synergy and Speed Tiers Analyzer"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: '32px',
-                        height: '32px',
-                        borderRadius: '8px',
-                        background: 'rgba(255, 255, 255, 0.05)',
-                        border: '1px solid rgba(255, 255, 255, 0.1)',
-                        color: '#cbd5e1',
-                        cursor: 'pointer',
-                        flexShrink: 0,
-                      }}
+                      aria-label="Close Squad Analyzer Drawer"
                     >
                       <X size={16} />
                     </button>
                   </div>
 
-                  {/* Two-Tab Switcher */}
-                  <div
-                    role="tablist"
-                    aria-label="Team Analyzer Sections"
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
-                      gap: '6px',
-                      padding: '4px',
-                      borderRadius: '11px',
-                      background: 'rgba(2, 6, 23, 0.55)',
-                      border: '1px solid rgba(148, 163, 184, 0.16)',
-                    }}
-                  >
+                  {/* Three-Tab Switcher */}
+                  <div role="tablist" aria-label="Team Analyzer Sections" className="tb-drawer-tabs">
                     {(
                       [
                         {
                           id: 'synergy' as const,
-                          label: '18-Type Defensive Heatmap',
+                          label: '18-Type Heatmap',
                           icon:
                             synergyAnalysis.criticalTypes.length > 0 ? (
                               <ShieldAlert size={14} />
@@ -1990,13 +1642,22 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                             synergyAnalysis.criticalTypes.length > 0
                               ? `${synergyAnalysis.criticalTypes.length}`
                               : null,
+                          badgeTone: 'risk' as const,
                         },
                         {
                           id: 'speed' as const,
-                          label: 'Lv. 50 Speed-Tier Ladder',
+                          label: 'Speed Tiers',
                           icon: <Gauge size={14} />,
                           badge:
                             speedLadder.fastestSquad !== null ? `${speedLadder.fastestSquad}` : null,
+                          badgeTone: 'info' as const,
+                        },
+                        {
+                          id: 'legality' as const,
+                          label: 'Reg M-C Legality',
+                          icon: regValidation.valid ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />,
+                          badge: legalityBadgeText,
+                          badgeTone: legalityBadgeTone,
                         },
                       ] as const
                     ).map((tab) => {
@@ -2007,61 +1668,21 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                           type="button"
                           role="tab"
                           aria-selected={active}
+                          className={`tb-drawer-tab ${active ? 'active' : ''}`}
                           onClick={() => setAnalyzerTab(tab.id)}
-                          style={{
-                            position: 'relative',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '7px',
-                            padding: '8px 12px',
-                            borderRadius: '8px',
-                            border: 'none',
-                            background: 'transparent',
-                            color: active ? '#f8fafc' : '#94a3b8',
-                            fontSize: '12px',
-                            fontWeight: 800,
-                            cursor: 'pointer',
-                            overflow: 'hidden',
-                            transition: 'color 0.15s ease',
-                          }}
                         >
                           {active && (
                             <motion.span
                               layoutId={reducedMotion ? undefined : 'analyzer-tab-indicator'}
                               transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
-                              style={{
-                                position: 'absolute',
-                                inset: 0,
-                                borderRadius: '8px',
-                                background:
-                                  'linear-gradient(90deg, rgba(99, 102, 241, 0.34) 0%, rgba(34, 211, 238, 0.24) 100%)',
-                                border: '1px solid rgba(56, 189, 248, 0.45)',
-                              }}
+                              className="tb-drawer-tab-pill"
                             />
                           )}
-                          <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span className="tb-drawer-tab-inner">
                             {tab.icon}
                             <span>{tab.label}</span>
                             {tab.badge && (
-                              <span
-                                style={{
-                                  padding: '1px 6px',
-                                  borderRadius: '999px',
-                                  fontSize: '10px',
-                                  fontWeight: 800,
-                                  fontVariantNumeric: 'tabular-nums',
-                                  background:
-                                    tab.id === 'synergy'
-                                      ? 'rgba(244, 63, 94, 0.24)'
-                                      : 'rgba(56, 189, 248, 0.2)',
-                                  color: tab.id === 'synergy' ? '#fda4af' : '#7dd3fc',
-                                  border:
-                                    tab.id === 'synergy'
-                                      ? '1px solid rgba(244, 63, 94, 0.45)'
-                                      : '1px solid rgba(56, 189, 248, 0.38)',
-                                }}
-                              >
+                              <span className={`tb-drawer-badge ${tab.badgeTone} tnum`}>
                                 {tab.badge}
                               </span>
                             )}
@@ -2073,10 +1694,11 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                 </div>
 
                 {/* Drawer Body */}
-                <div style={{ flex: 1, overflowY: 'auto', padding: '16px 22px 20px' }}>
+                <div className="tb-drawer-body">
                   {analyzerTab === 'synergy' ? (
                     <motion.div
                       key="analyzer-tab-synergy"
+                      className="tb-drawer-stack"
                       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={
@@ -2084,158 +1706,44 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                           ? INSTANT_TRANSITION
                           : { duration: 0.18, ease: GLIDE_EASE }
                       }
-                      style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
                     >
                       {currentTeamPokemon.length === 0 ? (
-                        <div
-                          style={{
-                            padding: '28px 20px',
-                            borderRadius: '14px',
-                            background: 'rgba(15, 23, 42, 0.65)',
-                            border: '1px dashed rgba(148, 163, 184, 0.28)',
-                            textAlign: 'center',
-                            color: '#94a3b8',
-                            fontSize: '13px',
-                          }}
-                        >
+                        <div className="tb-empty-box">
                           Add Pokémon to your Active Squad to analyze defensive type weaknesses, ability immunities, and coverage gaps.
                         </div>
                       ) : (
                         <>
                           {/* Summary KPI Row + Optional Mega Form Toggle */}
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                              gap: '8px',
-                            }}
-                          >
-                            <div
-                              style={{
-                                padding: '9px 11px',
-                                borderRadius: '10px',
-                                background:
-                                  synergyAnalysis.criticalTypes.length > 0
-                                    ? 'rgba(244, 63, 94, 0.12)'
-                                    : 'rgba(16, 185, 129, 0.1)',
-                                border: `1px solid ${
-                                  synergyAnalysis.criticalTypes.length > 0
-                                    ? 'rgba(244, 63, 94, 0.36)'
-                                    : 'rgba(16, 185, 129, 0.3)'
-                                }`,
-                              }}
-                            >
-                              <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                3+ Weak Alerts
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: '18px',
-                                  fontWeight: 900,
-                                  fontVariantNumeric: 'tabular-nums',
-                                  color:
-                                    synergyAnalysis.criticalTypes.length > 0
-                                      ? '#fda4af'
-                                      : '#34d399',
-                                  marginTop: '2px',
-                                }}
-                              >
+                          <div className="synergy-kpi-grid">
+                            <div className={`synergy-kpi-card ${synergyAnalysis.criticalTypes.length > 0 ? 'risk' : 'ok'}`}>
+                              <div className="synergy-kpi-label">3+ Weak Alerts</div>
+                              <div className={`synergy-kpi-val tnum ${synergyAnalysis.criticalTypes.length > 0 ? 'risk' : 'ok'}`}>
                                 {synergyAnalysis.criticalTypes.length}
                               </div>
                             </div>
-                            <div
-                              style={{
-                                padding: '9px 11px',
-                                borderRadius: '10px',
-                                background: 'rgba(16, 185, 129, 0.1)',
-                                border: '1px solid rgba(16, 185, 129, 0.28)',
-                              }}
-                            >
-                              <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                Well-Covered
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: '18px',
-                                  fontWeight: 900,
-                                  fontVariantNumeric: 'tabular-nums',
-                                  color: '#6ee7b7',
-                                  marginTop: '2px',
-                                }}
-                              >
+                            <div className="synergy-kpi-card ok">
+                              <div className="synergy-kpi-label">Well-Covered</div>
+                              <div className="synergy-kpi-val ok tnum">
                                 {synergyAnalysis.coveredCount} / 18
                               </div>
                             </div>
-                            <div
-                              style={{
-                                padding: '9px 11px',
-                                borderRadius: '10px',
-                                background:
-                                  synergyAnalysis.unresistedAlertCount > 0
-                                    ? 'rgba(244, 63, 94, 0.16)'
-                                    : 'rgba(15, 23, 42, 0.6)',
-                                border: `1px solid ${
-                                  synergyAnalysis.unresistedAlertCount > 0
-                                    ? 'rgba(244, 63, 94, 0.48)'
-                                    : 'rgba(148, 163, 184, 0.2)'
-                                }`,
-                              }}
-                            >
-                              <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                0-Resist Exposure
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: '18px',
-                                  fontWeight: 900,
-                                  fontVariantNumeric: 'tabular-nums',
-                                  color:
-                                    synergyAnalysis.unresistedAlertCount > 0
-                                      ? '#fb7185'
-                                      : '#cbd5e1',
-                                  marginTop: '2px',
-                                }}
-                              >
+                            <div className={`synergy-kpi-card ${synergyAnalysis.unresistedAlertCount > 0 ? 'risk' : ''}`}>
+                              <div className="synergy-kpi-label">0-Resist Exposure</div>
+                              <div className={`synergy-kpi-val tnum ${synergyAnalysis.unresistedAlertCount > 0 ? 'risk' : ''}`}>
                                 {synergyAnalysis.unresistedAlertCount}
                               </div>
                             </div>
                           </div>
 
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '8px',
-                              flexWrap: 'wrap',
-                            }}
-                          >
-                            <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                          <div className="synergy-toolbar">
+                            <span className="synergy-note">
                               Includes defensive ability immunities &amp; modifiers (Levitate, Flash Fire, Thick Fat, Purifying Salt, etc.). Hover or click any type to inspect.
                             </span>
                             {synergyAnalysis.hasMegaCapableInSquad && (
                               <button
                                 type="button"
                                 onClick={() => setUseMegaTyping((v) => !v)}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '5px',
-                                  padding: '4px 10px',
-                                  borderRadius: '999px',
-                                  fontSize: '10.5px',
-                                  fontWeight: 800,
-                                  cursor: 'pointer',
-                                  background: useMegaTyping
-                                    ? 'rgba(217, 70, 239, 0.24)'
-                                    : 'rgba(255, 255, 255, 0.05)',
-                                  border: `1px solid ${
-                                    useMegaTyping
-                                      ? 'rgba(232, 121, 249, 0.6)'
-                                      : 'rgba(148, 163, 184, 0.25)'
-                                  }`,
-                                  color: useMegaTyping ? '#f5d0fe' : '#cbd5e1',
-                                }}
+                                className={`synergy-mega-toggle ${useMegaTyping ? 'active' : ''}`}
                               >
                                 <Sparkles size={11} />
                                 {useMegaTyping ? 'Mega Typing Active' : 'Preview Mega Typing'}
@@ -2244,54 +1752,25 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                           </div>
 
                           {/* 18-Type Heatmap Grid */}
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
-                              gap: '9px',
-                            }}
-                          >
+                          <div className="synergy-heatmap-grid">
                             {synergyAnalysis.rows.map((row) => {
                               const typeHex = TYPE_COLORS[row.type] || '#64748b';
                               const isSelected = activeInspectRow.type === row.type;
                               const isPinned = pinnedType === row.type;
-
-                              const cardBg =
+                              const riskClass =
                                 row.risk === 'critical'
                                   ? row.isUnresistedCritical
-                                    ? 'rgba(244, 63, 94, 0.16)'
-                                    : 'rgba(244, 63, 94, 0.1)'
+                                    ? 'risk-unresisted'
+                                    : 'risk-critical'
                                   : row.risk === 'covered'
-                                    ? 'rgba(16, 185, 129, 0.09)'
-                                    : 'rgba(15, 23, 42, 0.58)';
-                              const cardBorder = isSelected
-                                ? 'rgba(56, 189, 248, 0.72)'
-                                : row.risk === 'critical'
-                                  ? row.isUnresistedCritical
-                                    ? 'rgba(244, 63, 94, 0.62)'
-                                    : 'rgba(244, 63, 94, 0.42)'
-                                  : row.risk === 'covered'
-                                    ? 'rgba(16, 185, 129, 0.34)'
-                                    : 'rgba(148, 163, 184, 0.18)';
-
-                              const riskPillStyle: React.CSSProperties =
+                                    ? 'risk-covered'
+                                    : '';
+                              const pillTone =
                                 row.risk === 'critical'
-                                  ? {
-                                      background: 'rgba(244, 63, 94, 0.24)',
-                                      border: '1px solid rgba(244, 63, 94, 0.55)',
-                                      color: '#fecdd3',
-                                    }
+                                  ? 'critical'
                                   : row.risk === 'covered'
-                                    ? {
-                                        background: 'rgba(16, 185, 129, 0.2)',
-                                        border: '1px solid rgba(16, 185, 129, 0.45)',
-                                        color: '#6ee7b7',
-                                      }
-                                    : {
-                                        background: 'rgba(148, 163, 184, 0.14)',
-                                        border: '1px solid rgba(148, 163, 184, 0.28)',
-                                        color: '#cbd5e1',
-                                      };
+                                    ? 'covered'
+                                    : 'neutral';
 
                               return (
                                 <button
@@ -2305,97 +1784,27 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                                     setPinnedType((prev) => (prev === row.type ? null : row.type))
                                   }
                                   aria-pressed={isPinned}
-                                  style={{
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: '7px',
-                                    padding: '9px 10px',
-                                    borderRadius: '11px',
-                                    background: cardBg,
-                                    border: `1px solid ${cardBorder}`,
-                                    boxShadow: isSelected
-                                      ? '0 0 0 2px rgba(56, 189, 248, 0.22)'
-                                      : 'none',
-                                    cursor: 'pointer',
-                                    textAlign: 'left',
-                                    transition:
-                                      'border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease',
-                                  }}
+                                  className={`synergy-cell ${riskClass} ${isSelected ? 'is-selected' : ''}`}
                                 >
-                                  <div
-                                    style={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'space-between',
-                                      gap: '6px',
-                                      width: '100%',
-                                    }}
-                                  >
+                                  <div className="synergy-cell-top">
                                     <span
-                                      style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '5px',
-                                        padding: '2px 7px',
-                                        borderRadius: '6px',
-                                        fontSize: '10.5px',
-                                        fontWeight: 800,
-                                        letterSpacing: '0.03em',
-                                        background: `${typeHex}2b`,
-                                        border: `1px solid ${typeHex}88`,
-                                        color: '#f8fafc',
-                                      }}
+                                      className="synergy-type-chip"
+                                      style={{ ['--tc' as string]: typeHex }}
                                     >
-                                      <span
-                                        style={{
-                                          width: '6px',
-                                          height: '6px',
-                                          borderRadius: '999px',
-                                          background: typeHex,
-                                        }}
-                                      />
+                                      <span className="synergy-type-dot" />
                                       {row.type}
                                     </span>
-                                    <span
-                                      style={{
-                                        ...riskPillStyle,
-                                        padding: '1px 6px',
-                                        borderRadius: '999px',
-                                        fontSize: '9.5px',
-                                        fontWeight: 800,
-                                        whiteSpace: 'nowrap',
-                                      }}
-                                    >
+                                    <span className={`synergy-risk-pill ${pillTone}`}>
                                       {row.riskLabel}
                                     </span>
                                   </div>
 
-                                  <div
-                                    style={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'space-between',
-                                      gap: '6px',
-                                      fontSize: '11px',
-                                      fontVariantNumeric: 'tabular-nums',
-                                      width: '100%',
-                                    }}
-                                  >
-                                    <span
-                                      style={{
-                                        fontWeight: 800,
-                                        color: row.weakCount > 0 ? '#fda4af' : '#64748b',
-                                      }}
-                                    >
+                                  <div className="synergy-cell-counts tnum">
+                                    <span className={row.weakCount > 0 ? 'synergy-count-weak' : 'synergy-count-zero'}>
                                       Weak: {row.weakCount}
                                       {row.quadWeakCount > 0 ? ` (${row.quadWeakCount}×4×)` : ''}
                                     </span>
-                                    <span
-                                      style={{
-                                        fontWeight: 800,
-                                        color: row.resistImmuneCount > 0 ? '#6ee7b7' : '#64748b',
-                                      }}
-                                    >
+                                    <span className={row.resistImmuneCount > 0 ? 'synergy-count-res' : 'synergy-count-zero'}>
                                       Res/Imm: {row.resistImmuneCount}
                                     </span>
                                   </div>
@@ -2406,10 +1815,11 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                         </>
                       )}
                     </motion.div>
-                  ) : (
+                  ) : analyzerTab === 'speed' ? (
                     /* Tab 2: Lv. 50 Speed-Tier Ladder */
                     <motion.div
                       key="analyzer-tab-speed"
+                      className="tb-drawer-stack"
                       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={
@@ -2417,53 +1827,17 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                           ? INSTANT_TRANSITION
                           : { duration: 0.18, ease: GLIDE_EASE }
                       }
-                      style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
                     >
                       {/* Interactive Speed Condition Controls */}
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '8px',
-                          flexWrap: 'wrap',
-                          padding: '10px 12px',
-                          borderRadius: '12px',
-                          background: 'rgba(15, 23, 42, 0.65)',
-                          border: '1px solid rgba(148, 163, 184, 0.18)',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <div className="speed-controls-bar">
+                        <div className="speed-toggles">
                           <button
                             type="button"
                             onClick={() => setTailwindActive((v) => !v)}
                             aria-pressed={tailwindActive}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              padding: '6px 11px',
-                              borderRadius: '999px',
-                              fontSize: '11.5px',
-                              fontWeight: 800,
-                              cursor: 'pointer',
-                              background: tailwindActive
-                                ? 'rgba(56, 189, 248, 0.24)'
-                                : 'rgba(255, 255, 255, 0.05)',
-                              border: `1px solid ${
-                                tailwindActive
-                                  ? 'rgba(56, 189, 248, 0.65)'
-                                  : 'rgba(148, 163, 184, 0.24)'
-                              }`,
-                              color: tailwindActive ? '#e0f2fe' : '#cbd5e1',
-                              boxShadow: tailwindActive
-                                ? '0 0 16px rgba(56, 189, 248, 0.25)'
-                                : 'none',
-                              transition:
-                                'background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
-                            }}
+                            className={`speed-toggle-btn ${tailwindActive ? 'active-tw' : ''}`}
                           >
-                            <Wind size={13} color={tailwindActive ? '#38bdf8' : '#94a3b8'} />
+                            <Wind size={13} />
                             Tailwind (2×)
                           </button>
 
@@ -2471,44 +1845,14 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                             type="button"
                             onClick={() => setTrickRoomActive((v) => !v)}
                             aria-pressed={trickRoomActive}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              padding: '6px 11px',
-                              borderRadius: '999px',
-                              fontSize: '11.5px',
-                              fontWeight: 800,
-                              cursor: 'pointer',
-                              background: trickRoomActive
-                                ? 'rgba(168, 85, 247, 0.26)'
-                                : 'rgba(255, 255, 255, 0.05)',
-                              border: `1px solid ${
-                                trickRoomActive
-                                  ? 'rgba(192, 132, 252, 0.65)'
-                                  : 'rgba(148, 163, 184, 0.24)'
-                              }`,
-                              color: trickRoomActive ? '#f3e8ff' : '#cbd5e1',
-                              boxShadow: trickRoomActive
-                                ? '0 0 16px rgba(168, 85, 247, 0.25)'
-                                : 'none',
-                              transition:
-                                'background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
-                            }}
+                            className={`speed-toggle-btn ${trickRoomActive ? 'active-tr' : ''}`}
                           >
-                            <ArrowDownUp size={13} color={trickRoomActive ? '#c084fc' : '#94a3b8'} />
+                            <ArrowDownUp size={13} />
                             Trick Room (Invert)
                           </button>
                         </div>
 
-                        <div
-                          style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            color: '#94a3b8',
-                            fontVariantNumeric: 'tabular-nums',
-                          }}
-                        >
+                        <div className="speed-range-note tnum">
                           {speedLadder.fastestSquad !== null && speedLadder.slowestSquad !== null
                             ? `Squad Range: ${speedLadder.slowestSquad} – ${speedLadder.fastestSquad}`
                             : 'Add Pokémon to compare'}
@@ -2516,48 +1860,24 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                       </div>
 
                       {/* Mode Banner & Legend */}
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '10px',
-                          flexWrap: 'wrap',
-                          fontSize: '11px',
-                          color: '#94a3b8',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                            <span
-                              style={{
-                                width: '12px',
-                                height: '6px',
-                                borderRadius: '999px',
-                                background: 'linear-gradient(90deg, #6366f1 0%, #22d3ee 100%)',
-                              }}
-                            />
+                      <div className="speed-legend-bar">
+                        <div className="speed-legend-items">
+                          <span>
+                            <span className="speed-legend-dot squad" />
                             Your Active Squad (Lv. 50)
                           </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                            <span
-                              style={{
-                                width: '12px',
-                                height: '6px',
-                                borderRadius: '999px',
-                                background: 'rgba(148, 163, 184, 0.36)',
-                              }}
-                            />
+                          <span>
+                            <span className="speed-legend-dot meta" />
                             Reg M-C Meta Benchmarks
                           </span>
                         </div>
-                        <span style={{ fontWeight: 700, color: trickRoomActive ? '#d8b4fe' : '#7dd3fc' }}>
+                        <span className={`speed-order-label ${trickRoomActive ? 'tr' : ''}`}>
                           {trickRoomActive ? 'Order: Slowest Moves First' : 'Order: Fastest Moves First'}
                         </span>
                       </div>
 
                       {/* Horizontal Animated Speed-Tier Ladder */}
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                      <div className="speed-ladder-list">
                         {speedLadder.entries.map((entry, rankIdx) => {
                           const barScale = Math.max(0.04, Math.min(1, entry.effectiveSpeed / speedLadder.maxSpeed));
 
@@ -2570,164 +1890,43 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                                   ? INSTANT_TRANSITION
                                   : { layout: SNAP_SPRING }
                               }
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: '30px 34px minmax(0, 1fr) 54px',
-                                alignItems: 'center',
-                                gap: '10px',
-                                padding: entry.isSquad ? '8px 11px' : '6px 11px',
-                                borderRadius: '11px',
-                                background: entry.isSquad
-                                  ? 'linear-gradient(90deg, rgba(99, 102, 241, 0.16) 0%, rgba(34, 211, 238, 0.09) 100%)'
-                                  : 'rgba(15, 23, 42, 0.45)',
-                                border: entry.isSquad
-                                  ? '1px solid rgba(56, 189, 248, 0.42)'
-                                  : '1px solid rgba(148, 163, 184, 0.12)',
-                              }}
+                              className={`speed-ladder-row ${entry.isSquad ? 'is-squad' : ''}`}
                             >
-                              {/* Rank */}
-                              <span
-                                style={{
-                                  fontSize: '11px',
-                                  fontWeight: 800,
-                                  fontVariantNumeric: 'tabular-nums',
-                                  color: entry.isSquad ? '#7dd3fc' : '#64748b',
-                                  textAlign: 'center',
-                                }}
-                              >
-                                #{rankIdx + 1}
-                              </span>
+                              <span className="speed-rank tnum">#{rankIdx + 1}</span>
 
-                              {/* Sprite */}
                               {entry.spriteUrl ? (
                                 <img
                                   src={entry.spriteUrl}
                                   alt={entry.name}
-                                  style={{
-                                    width: '32px',
-                                    height: '32px',
-                                    objectFit: 'contain',
-                                    opacity: entry.isSquad ? 1 : 0.78,
-                                    filter: entry.isSquad
-                                      ? 'drop-shadow(0 2px 6px rgba(56, 189, 248, 0.35))'
-                                      : 'none',
-                                  }}
+                                  className="speed-sprite"
                                 />
                               ) : (
-                                <div style={{ width: '32px', height: '32px' }} />
+                                <div className="speed-sprite" />
                               )}
 
-                              {/* Name, Badges & Bar */}
-                              <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                <div
-                                  style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '6px',
-                                    flexWrap: 'wrap',
-                                  }}
-                                >
-                                  <span
-                                    style={{
-                                      fontSize: '12px',
-                                      fontWeight: entry.isSquad ? 800 : 700,
-                                      color: entry.isSquad ? '#f8fafc' : '#cbd5e1',
-                                    }}
-                                  >
-                                    {entry.name}
-                                  </span>
+                              <div className="speed-row-main">
+                                <div className="speed-row-tags">
+                                  <span className="speed-row-name">{entry.name}</span>
                                   {entry.isSquad ? (
-                                    <span
-                                      style={{
-                                        padding: '1px 5px',
-                                        borderRadius: '4px',
-                                        fontSize: '9px',
-                                        fontWeight: 800,
-                                        letterSpacing: '0.04em',
-                                        background: 'rgba(56, 189, 248, 0.2)',
-                                        border: '1px solid rgba(56, 189, 248, 0.4)',
-                                        color: '#7dd3fc',
-                                      }}
-                                    >
-                                      SQUAD
-                                    </span>
+                                    <span className="speed-tag squad">SQUAD</span>
                                   ) : (
-                                    <span
-                                      style={{
-                                        padding: '1px 5px',
-                                        borderRadius: '4px',
-                                        fontSize: '9px',
-                                        fontWeight: 700,
-                                        letterSpacing: '0.04em',
-                                        background: 'rgba(148, 163, 184, 0.12)',
-                                        color: '#94a3b8',
-                                      }}
-                                    >
-                                      META
-                                    </span>
+                                    <span className="speed-tag meta">META</span>
                                   )}
                                   {entry.megaBadge && (
-                                    <span
-                                      style={{
-                                        padding: '1px 6px',
-                                        borderRadius: '999px',
-                                        fontSize: '9.5px',
-                                        fontWeight: 800,
-                                        fontVariantNumeric: 'tabular-nums',
-                                        background: 'rgba(217, 70, 239, 0.18)',
-                                        border: '1px solid rgba(232, 121, 249, 0.45)',
-                                        color: '#f5d0fe',
-                                      }}
-                                    >
-                                      {entry.megaBadge}
-                                    </span>
+                                    <span className="speed-tag mega tnum">{entry.megaBadge}</span>
                                   )}
                                   {entry.hasChoiceScarf && (
-                                    <span
-                                      style={{
-                                        padding: '1px 6px',
-                                        borderRadius: '999px',
-                                        fontSize: '9.5px',
-                                        fontWeight: 800,
-                                        background: 'rgba(245, 158, 11, 0.2)',
-                                        border: '1px solid rgba(245, 158, 11, 0.45)',
-                                        color: '#fcd34d',
-                                      }}
-                                    >
-                                      Choice Scarf 1.5×
-                                    </span>
+                                    <span className="speed-tag scarf">Choice Scarf 1.5×</span>
                                   )}
                                   {entry.tailwindApplied && (
-                                    <span
-                                      style={{
-                                        padding: '1px 6px',
-                                        borderRadius: '999px',
-                                        fontSize: '9.5px',
-                                        fontWeight: 800,
-                                        background: 'rgba(56, 189, 248, 0.2)',
-                                        border: '1px solid rgba(56, 189, 248, 0.45)',
-                                        color: '#bae6fd',
-                                      }}
-                                    >
-                                      TW 2×
-                                    </span>
+                                    <span className="speed-tag tw">TW 2×</span>
                                   )}
-                                  <span style={{ fontSize: '10px', color: '#94a3b8' }}>
-                                    {entry.subtitle}
-                                  </span>
+                                  <span className="speed-subtitle">{entry.subtitle}</span>
                                 </div>
 
-                                {/* Animated Speed Bar Track */}
-                                <div
-                                  style={{
-                                    width: '100%',
-                                    height: entry.isSquad ? '8px' : '6px',
-                                    borderRadius: '999px',
-                                    background: 'rgba(2, 6, 23, 0.65)',
-                                    overflow: 'hidden',
-                                  }}
-                                >
+                                <div className="speed-bar-track">
                                   <motion.div
+                                    className="speed-bar-fill"
                                     initial={reducedMotion ? false : { scaleX: 0 }}
                                     animate={{ scaleX: barScale }}
                                     transition={
@@ -2735,34 +1934,55 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                                         ? INSTANT_TRANSITION
                                         : { duration: 0.3, ease: GLIDE_EASE }
                                     }
-                                    style={{
-                                      width: '100%',
-                                      height: '100%',
-                                      borderRadius: '999px',
-                                      transformOrigin: 'left center',
-                                      background: entry.isSquad
-                                        ? 'linear-gradient(90deg, #6366f1 0%, #38bdf8 60%, #22d3ee 100%)'
-                                        : 'rgba(148, 163, 184, 0.34)',
-                                    }}
                                   />
                                 </div>
                               </div>
 
-                              {/* Speed Value */}
-                              <div
-                                style={{
-                                  textAlign: 'right',
-                                  fontSize: entry.isSquad ? '16px' : '13.5px',
-                                  fontWeight: 900,
-                                  fontVariantNumeric: 'tabular-nums',
-                                  color: entry.isSquad ? '#38bdf8' : '#94a3b8',
-                                }}
-                              >
-                                {entry.effectiveSpeed}
-                              </div>
+                              <div className="speed-val tnum">{entry.effectiveSpeed}</div>
                             </motion.div>
                           );
                         })}
+                      </div>
+                    </motion.div>
+                  ) : (
+                    /* Tab 3: Regulation M-C Legality Checklist */
+                    <motion.div
+                      key="analyzer-tab-legality"
+                      className="tb-drawer-stack"
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={
+                        reducedMotion
+                          ? INSTANT_TRANSITION
+                          : { duration: 0.18, ease: GLIDE_EASE }
+                      }
+                    >
+                      <div className="legality-list">
+                        {legalityChecklist.map((item) => (
+                          <div key={item.id} className={`legality-row ${item.status}`}>
+                            <span className="legality-row-icon">
+                              {item.status === 'pass' ? (
+                                <CheckCircle2 size={16} />
+                              ) : item.status === 'warn' ? (
+                                <AlertTriangle size={16} />
+                              ) : (
+                                <XCircle size={16} />
+                              )}
+                            </span>
+                            <div className="legality-row-body">
+                              <div className="legality-row-title">{item.label}</div>
+                              {item.detailLines && item.detailLines.length > 0 ? (
+                                item.detailLines.map((line, lineIdx) => (
+                                  <div key={`${item.id}-line-${lineIdx}`} className="legality-row-detail">
+                                    {line}
+                                  </div>
+                                ))
+                              ) : (
+                                <div className="legality-row-detail">{item.detail}</div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </motion.div>
                   )}
@@ -2770,41 +1990,17 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
 
                 {/* Sticky Type Matchup Inspector Tray (Tab 1) */}
                 {analyzerTab === 'synergy' && currentTeamPokemon.length > 0 && (
-                  <div
-                    style={{
-                      flexShrink: 0,
-                      padding: '13px 22px 16px',
-                      borderTop: '1px solid rgba(148, 163, 184, 0.2)',
-                      background: 'rgba(7, 11, 24, 0.96)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '10px',
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '8px',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div className="synergy-tray">
+                    <div className="synergy-tray-head">
+                      <div className="synergy-tray-title">
                         <span
-                          style={{
-                            padding: '2px 9px',
-                            borderRadius: '6px',
-                            fontSize: '11px',
-                            fontWeight: 800,
-                            background: `${inspectColor}33`,
-                            border: `1px solid ${inspectColor}aa`,
-                            color: '#f8fafc',
-                          }}
+                          className="synergy-type-chip"
+                          style={{ ['--tc' as string]: inspectColor }}
                         >
+                          <span className="synergy-type-dot" />
                           {activeInspectRow.type} Attacks
                         </span>
-                        <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 700 }}>
+                        <span className="synergy-tray-note">
                           {hoveredType
                             ? 'Hover Preview'
                             : pinnedType
@@ -2816,121 +2012,55 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                         <button
                           type="button"
                           onClick={() => setPinnedType(null)}
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: '999px',
-                            fontSize: '10px',
-                            fontWeight: 700,
-                            background: 'rgba(255, 255, 255, 0.06)',
-                            border: '1px solid rgba(148, 163, 184, 0.28)',
-                            color: '#cbd5e1',
-                            cursor: 'pointer',
-                          }}
+                          className="synergy-unpin-btn"
                         >
                           Unpin
                         </button>
                       )}
                     </div>
 
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
-                        gap: '8px',
-                      }}
-                    >
+                    <div className="synergy-buckets-grid">
                       {(
                         [
                           {
+                            tone: 'weak' as const,
                             label: 'Weak',
                             items: activeInspectRow.weak,
-                            color: '#fda4af',
-                            bg: 'rgba(244, 63, 94, 0.1)',
-                            border: 'rgba(244, 63, 94, 0.28)',
                             emptyText: 'No weaknesses',
                           },
                           {
+                            tone: 'resist' as const,
                             label: 'Resistant',
                             items: activeInspectRow.resist,
-                            color: '#6ee7b7',
-                            bg: 'rgba(16, 185, 129, 0.1)',
-                            border: 'rgba(16, 185, 129, 0.28)',
                             emptyText: 'No resists',
                           },
                           {
+                            tone: 'immune' as const,
                             label: 'Immune',
                             items: activeInspectRow.immune,
-                            color: '#7dd3fc',
-                            bg: 'rgba(56, 189, 248, 0.1)',
-                            border: 'rgba(56, 189, 248, 0.28)',
                             emptyText: 'No immunities',
                           },
                         ] as const
                       ).map((bucket) => (
-                        <div
-                          key={bucket.label}
-                          style={{
-                            padding: '8px 10px',
-                            borderRadius: '10px',
-                            background: bucket.bg,
-                            border: `1px solid ${bucket.border}`,
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '6px',
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontSize: '10px',
-                              fontWeight: 800,
-                              textTransform: 'uppercase',
-                              letterSpacing: '0.05em',
-                              color: bucket.color,
-                              fontVariantNumeric: 'tabular-nums',
-                            }}
-                          >
+                        <div key={bucket.label} className={`synergy-bucket ${bucket.tone}`}>
+                          <div className="synergy-bucket-title tnum">
                             {bucket.label} ({bucket.items.length})
                           </div>
                           {bucket.items.length === 0 ? (
-                            <span style={{ fontSize: '10.5px', color: '#64748b' }}>
+                            <span className="synergy-bucket-empty">
                               {bucket.emptyText}
                             </span>
                           ) : (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                            <div className="synergy-bucket-mons">
                               {bucket.items.map((mon) => (
-                                <span
-                                  key={`${bucket.label}-${mon.id}`}
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                    padding: '2px 7px 2px 4px',
-                                    borderRadius: '999px',
-                                    background: 'rgba(2, 6, 23, 0.55)',
-                                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                                    fontSize: '10.5px',
-                                    fontWeight: 700,
-                                    color: '#f1f5f9',
-                                  }}
-                                >
-                                  <img
-                                    src={mon.spriteUrl}
-                                    alt={mon.name}
-                                    style={{ width: '18px', height: '18px', objectFit: 'contain' }}
-                                  />
+                                <span key={`${bucket.label}-${mon.id}`} className="synergy-mon-chip">
+                                  <img src={mon.spriteUrl} alt={mon.name} />
                                   <span>{mon.name}</span>
-                                  <span
-                                    style={{
-                                      fontSize: '9.5px',
-                                      fontWeight: 800,
-                                      color: bucket.color,
-                                      fontVariantNumeric: 'tabular-nums',
-                                    }}
-                                  >
+                                  <span className="synergy-mon-mult tnum">
                                     {formatMultiplier(mon.multiplier)}
                                   </span>
                                   {mon.modifierNote && (
-                                    <span style={{ fontSize: '9px', color: '#94a3b8' }}>
+                                    <span className="synergy-mon-note">
                                       ({mon.modifierNote})
                                     </span>
                                   )}

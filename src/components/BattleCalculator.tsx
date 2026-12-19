@@ -1,13 +1,17 @@
 import React, { useState, useMemo } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { BattleFormat, CustomPokemon, Move, PokemonSpecies, ActivePokemonState, StatBlock } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { MOVES_DATABASE } from '../data/moves';
 import { HELD_ITEMS, isItemLockedInRegMC } from '../data/items';
 import { NATURES } from '../data/natures';
+import { TYPE_COLORS } from '../data/typeColors';
 import { calculateAllStats } from '../engine/statCalc';
 import { calculateDamageSpread, type CalcFieldConditions, type DamageSpreadResult } from '../engine/damageCalc';
+import { GLIDE_EASE, INSTANT_TRANSITION, PUNCH_SPRING, SNAP_SPRING } from '../motion/presets';
+import { AnimatedNumber } from '../motion/useAnimatedNumber';
 import { useAppStore } from '../app/store';
+import '../styles/calculator.css';
 import {
   Calculator,
   Swords,
@@ -364,23 +368,13 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
     }
   };
 
-  const getVerdictBadgeStyle = (verdict: string) => {
-    if (verdict.includes('Guaranteed OHKO')) {
-      return { bg: 'rgba(34, 197, 94, 0.25)', border: '#22c55e', text: '#4ade80' };
-    }
-    if (verdict.includes('chance to OHKO')) {
-      return { bg: 'rgba(234, 179, 8, 0.25)', border: '#eab308', text: '#fde047' };
-    }
-    if (verdict.includes('2HKO')) {
-      return { bg: 'rgba(249, 115, 22, 0.25)', border: '#f97316', text: '#fb923c' };
-    }
-    if (verdict.includes('3HKO')) {
-      return { bg: 'rgba(168, 85, 247, 0.25)', border: '#a855f7', text: '#c084fc' };
-    }
-    if (verdict.includes('Immune') || verdict.includes('0%')) {
-      return { bg: 'rgba(100, 116, 139, 0.25)', border: '#64748b', text: '#cbd5e1' };
-    }
-    return { bg: 'rgba(239, 68, 68, 0.25)', border: '#ef4444', text: '#f87171' };
+  const getVerdictTier = (verdict: string): 'ohko' | 'chance' | '2hko' | '3hko' | 'immune' | 'chip' => {
+    if (verdict.includes('Guaranteed OHKO')) return 'ohko';
+    if (verdict.includes('chance to OHKO')) return 'chance';
+    if (verdict.includes('2HKO')) return '2hko';
+    if (verdict.includes('3HKO')) return '3hko';
+    if (verdict.includes('Immune') || verdict.includes('0%')) return 'immune';
+    return 'chip';
   };
 
   // Remaining HP after damage & 16-Roll Damage Gauge metrics
@@ -394,85 +388,81 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
   const maxDamagePctClamped = Math.max(0, Math.min(100, singleCalcResult.maxPercent));
   const damageSpreadWidthPct = Math.max(0, maxDamagePctClamped - minDamagePctClamped);
   const koRollCount = singleCalcResult.rolls.filter((r) => r >= defMaxHp).length;
-  const gaugeTransition = reducedMotion
-    ? { duration: 0.01 }
-    : { type: 'spring' as const, stiffness: 280, damping: 28, mass: 0.75 };
+  const gaugeTransition = reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING;
+  const hpBarTransition = reducedMotion
+    ? INSTANT_TRANSITION
+    : { duration: 0.28, ease: GLIDE_EASE };
 
-  const damageGaugeTheme =
-    singleCalcResult.maxPercent >= 100
-      ? {
-          tierLabel: koRollCount === 16 ? 'OHKO Guaranteed (16/16)' : `OHKO Range (${koRollCount}/16)`,
-          solidBg: 'linear-gradient(90deg, #dc2626 0%, #f43f5e 100%)',
-          spreadBg: 'repeating-linear-gradient(135deg, rgba(251, 113, 133, 0.72), rgba(251, 113, 133, 0.72) 5px, rgba(225, 29, 72, 0.45) 5px, rgba(225, 29, 72, 0.45) 10px)',
-          glow: '0 0 14px rgba(244, 63, 94, 0.55)',
-          pillBg: 'rgba(244, 63, 94, 0.18)',
-          pillBorder: 'rgba(244, 63, 94, 0.48)',
-          pillText: '#fda4af',
-        }
-      : singleCalcResult.maxPercent >= 50
-        ? {
-            tierLabel: singleCalcResult.minPercent >= 50 ? '2HKO Guaranteed' : '2HKO Threshold',
-            solidBg: 'linear-gradient(90deg, #d97706 0%, #f59e0b 100%)',
-            spreadBg: 'repeating-linear-gradient(135deg, rgba(251, 191, 36, 0.7), rgba(251, 191, 36, 0.7) 5px, rgba(217, 119, 6, 0.42) 5px, rgba(217, 119, 6, 0.42) 10px)',
-            glow: '0 0 14px rgba(245, 158, 11, 0.45)',
-            pillBg: 'rgba(245, 158, 11, 0.18)',
-            pillBorder: 'rgba(245, 158, 11, 0.45)',
-            pillText: '#fcd34d',
-          }
-        : {
-            tierLabel: singleCalcResult.maxDamage === 0 ? 'No Damage' : '3HKO+ Range',
-            solidBg: 'linear-gradient(90deg, #059669 0%, #10b981 100%)',
-            spreadBg: 'repeating-linear-gradient(135deg, rgba(52, 211, 153, 0.68), rgba(52, 211, 153, 0.68) 5px, rgba(5, 150, 105, 0.4) 5px, rgba(5, 150, 105, 0.4) 10px)',
-            glow: '0 0 14px rgba(16, 185, 129, 0.4)',
-            pillBg: 'rgba(16, 185, 129, 0.16)',
-            pillBorder: 'rgba(16, 185, 129, 0.42)',
-            pillText: '#6ee7b7',
-          };
+  const gaugeTone: 'ohko' | '2hko' | 'safe' =
+    singleCalcResult.maxPercent >= 100 ? 'ohko' : singleCalcResult.maxPercent >= 50 ? '2hko' : 'safe';
+  const gaugeTierLabel =
+    gaugeTone === 'ohko'
+      ? koRollCount === 16
+        ? 'OHKO Guaranteed (16/16)'
+        : `OHKO Range (${koRollCount}/16)`
+      : gaugeTone === '2hko'
+        ? singleCalcResult.minPercent >= 50
+          ? '2HKO Guaranteed'
+          : '2HKO Threshold'
+        : singleCalcResult.maxDamage === 0
+          ? 'No Damage'
+          : '3HKO+ Range';
+
+  const verdictTier = getVerdictTier(singleCalcResult.koVerdict);
+  const isGuaranteedOhko = singleCalcResult.koVerdict === 'Guaranteed OHKO';
+  const hpRemBand = remMaxPct <= 0 ? 'zero' : remMaxPct < 25 ? 'low' : remMaxPct < 50 ? 'mid' : 'ok';
 
   return (
-    <div className="battle-calc-container animate-in w-full max-w-7xl mx-auto space-y-4 p-4">
+    <div className="calc-root">
       {/* Top Header */}
-      <div className="glass-panel flex justify-between items-center p-3.5 rounded-2xl border border-glass flex-wrap gap-3">
-        <div className="flex items-center gap-2">
-          <Calculator size={22} className="text-sky-400" />
-          <h2 className="text-lg font-black text-white m-0">Regulation M-C Damage Calculator</h2>
+      <div className="calc-topbar">
+        <div className="calc-title-group">
+          <Calculator size={20} className="calc-title-icon" />
+          <h2 className="calc-title">Regulation M-C Damage Calculator</h2>
         </div>
 
-        {/* Mode Switcher & Format */}
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="flex bg-slate-950 p-1 rounded-xl border border-glass" style={{ gap: '4px' }}>
-            <button
-              type="button"
-              onClick={() => setCalcMode('1v1')}
-              className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
-                calcMode === '1v1' ? 'bg-indigo-600 text-white' : 'bg-transparent text-slate-400 hover:text-white'
-              }`}
-              style={{ border: 'none' }}
-            >
-              <Swords size={14} /> 1v1 SP Matchup Lab
-            </button>
-            <button
-              type="button"
-              onClick={() => setCalcMode('MULTI')}
-              className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
-                calcMode === 'MULTI' ? 'bg-indigo-600 text-white' : 'bg-transparent text-slate-400 hover:text-white'
-              }`}
-              style={{ border: 'none' }}
-            >
-              <Users size={14} /> Multi-Target Benchmark
-            </button>
+        <div className="calc-topbar-controls">
+          <div className="calc-mode-tabs">
+            {(
+              [
+                { id: '1v1' as const, label: '1v1 SP Matchup Lab', icon: <Swords size={14} /> },
+                { id: 'MULTI' as const, label: 'Multi-Target Benchmark', icon: <Users size={14} /> },
+              ] as const
+            ).map((modeTab) => {
+              const active = calcMode === modeTab.id;
+              return (
+                <button
+                  key={modeTab.id}
+                  type="button"
+                  onClick={() => setCalcMode(modeTab.id)}
+                  className={`calc-mode-tab ${active ? 'active' : ''}`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId={reducedMotion ? undefined : 'calc-mode-pill'}
+                      transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
+                      className="calc-mode-pill"
+                    />
+                  )}
+                  <span className="calc-mode-tab-inner">
+                    {modeTab.icon}
+                    <span>{modeTab.label}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           <button
             type="button"
-            className="btn-secondary text-xs px-3 py-1.5 font-bold flex items-center gap-1.5 text-sky-200"
+            className="calc-action-btn is-swap"
             onClick={handleSwapPokemon}
             title="Swap species, item, ability, nature, SP, IVs, status, and stat boosts between Attacker and Defender"
           >
             <motion.span
               animate={{ rotate: swapCount * 180 }}
-              transition={reducedMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 420, damping: 24 }}
-              style={{ display: 'inline-flex', alignItems: 'center' }}
+              transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
+              className="calc-swap-icon"
             >
               <ArrowLeftRight size={14} />
             </motion.span>
@@ -481,7 +471,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
 
           <button
             type="button"
-            className="btn-secondary text-xs px-3 py-1.5 font-bold"
+            className="calc-action-btn tnum"
             onClick={() => setFormat(format === 'Doubles' ? 'Singles' : 'Doubles')}
           >
             {format} ({format === 'Doubles' ? 'Spread 0.75x' : '1.0x'})
@@ -489,1034 +479,852 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
         </div>
       </div>
 
-      {/* Main 1v1 View: Attacker, Damage Verdict, Defender */}
+      {/* Main 1v1 View */}
       {calcMode === '1v1' && (
-        <div className="flex flex-col gap-6">
-          {/* HERO SECTION: The Result */}
-          {/* MIDDLE: Damage Output & Visual Gauge (4 Cols) */}
-          <div className={`calc-card hero-result-card p-8 space-y-6 ${singleCalcResult.koVerdict === 'Guaranteed OHKO' ? 'result-card-pulse border-rose-500/50' : 'border-indigo-500/40 bg-gradient-to-b from-indigo-950/40 to-slate-900/80'}`}>
-            <div className="text-center pb-2 border-b border-glass">
-              <span className="text-[11px] font-extrabold tracking-widest text-slate-400 uppercase">
-                Damage Calculation
-              </span>
-              <h3 className="font-black text-lg text-white mt-0.5">
-                {attackerSpecies.name}’s {activeMove.name}
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                vs. {defenderSpecies.name} ({defenderEvs.hp} HP / {defenderEvs.defense} Def / {defenderEvs.spDef} SpD SP)
-              </p>
+        <div className="calc-workspace">
+          {/* STICKY BROADCAST VERDICT BAR */}
+          <div className={`calc-sticky-verdict ${isGuaranteedOhko ? 'is-ohko' : ''}`}>
+            <div className="calc-verdict-top">
+              <div className="calc-matchup-meta">
+                <span className="calc-eyebrow">Damage Calculation · {format}</span>
+                <h3 className="calc-matchup-headline">
+                  {attackerSpecies.name}’s {activeMove.name}
+                </h3>
+                <p className="calc-matchup-sub tnum">
+                  vs. {defenderSpecies.name} ({defenderEvs.hp} HP / {defenderEvs.defense} Def / {defenderEvs.spDef} SpD SP)
+                </p>
+              </div>
+
+              <div className="calc-readout-group">
+                <div className="calc-readout-numbers tnum">
+                  <div className="calc-dmg-range">
+                    <AnimatedNumber value={singleCalcResult.minDamage} /> – <AnimatedNumber value={singleCalcResult.maxDamage} />
+                  </div>
+                  <div className="calc-pct-range">
+                    (<AnimatedNumber value={singleCalcResult.minPercent} decimals={1} suffix="%" /> – <AnimatedNumber value={singleCalcResult.maxPercent} decimals={1} suffix="%" />)
+                  </div>
+                </div>
+
+                <AnimatePresence mode="wait">
+                  <motion.span
+                    key={singleCalcResult.koVerdict}
+                    className={`calc-verdict-pill tier-${verdictTier}`}
+                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
+                    transition={reducedMotion ? INSTANT_TRANSITION : PUNCH_SPRING}
+                  >
+                    {singleCalcResult.koVerdict}
+                  </motion.span>
+                </AnimatePresence>
+              </div>
             </div>
 
-            {/* Massive Numbers Display + Live Animated 16-Roll Damage Gauge Bar */}
-            <div className="text-center py-3 px-4 bg-slate-950/70 rounded-2xl border border-glass space-y-2 shadow-inner">
-              <div className="text-3xl font-black text-white tracking-wide" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {singleCalcResult.minDamage} – {singleCalcResult.maxDamage}
-              </div>
-              <div className="text-lg font-extrabold text-sky-400" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                ({singleCalcResult.minPercent.toFixed(1)}% – {singleCalcResult.maxPercent.toFixed(1)}%)
-              </div>
-
-              {/* KO Verdict Badge */}
-              <div className="pt-1">
-                <span
-                  style={{
-                    display: 'inline-block',
-                    padding: '0.35rem 1rem',
-                    borderRadius: '9999px',
-                    fontSize: '0.85rem',
-                    fontWeight: 900,
-                    background: getVerdictBadgeStyle(singleCalcResult.koVerdict).bg,
-                    border: `1px solid ${getVerdictBadgeStyle(singleCalcResult.koVerdict).border}`,
-                    color: getVerdictBadgeStyle(singleCalcResult.koVerdict).text,
-                  }}
-                >
-                  {singleCalcResult.koVerdict}
+            {/* Live Animated 16-Roll Damage Gauge */}
+            <div className="calc-gauge-box">
+              <div className="calc-gauge-head">
+                <div className="calc-gauge-labels">
+                  <span className="calc-gauge-title">16-Roll Damage Gauge</span>
+                  <span className={`calc-tier-pill tone-${gaugeTone} tnum`}>
+                    {gaugeTierLabel}
+                  </span>
+                </div>
+                <span className={`calc-gauge-pct-summary tone-${gaugeTone} tnum`}>
+                  {singleCalcResult.minPercent.toFixed(1)}% – {singleCalcResult.maxPercent.toFixed(1)}%
                 </span>
               </div>
 
-              {/* Live Animated 16-Roll Damage Gauge Bar */}
-              <div
-                style={{
-                  marginTop: '12px',
-                  padding: '10px 12px',
-                  borderRadius: '12px',
-                  background: 'rgba(15, 23, 42, 0.72)',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  textAlign: 'left',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '7px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                    <span style={{ fontSize: '11px', fontWeight: 800, color: '#cbd5e1', letterSpacing: '0.03em' }}>
-                      16-Roll Damage Gauge
-                    </span>
-                    <span
-                      style={{
-                        fontSize: '10px',
-                        fontWeight: 800,
-                        padding: '1.5px 8px',
-                        borderRadius: '999px',
-                        background: damageGaugeTheme.pillBg,
-                        border: `1px solid ${damageGaugeTheme.pillBorder}`,
-                        color: damageGaugeTheme.pillText,
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {damageGaugeTheme.tierLabel}
-                    </span>
-                  </div>
-                  <span
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 800,
-                      color: damageGaugeTheme.pillText,
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    {singleCalcResult.minPercent.toFixed(1)}% – {singleCalcResult.maxPercent.toFixed(1)}%
-                  </span>
-                </div>
-
-                {/* Gauge Track (0% -> 100% HP) */}
-                <div
-                  style={{
-                    position: 'relative',
-                    height: '16px',
-                    borderRadius: '999px',
-                    background: 'rgba(2, 6, 23, 0.85)',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                    overflow: 'hidden',
-                    boxShadow: 'inset 0 2px 4px rgba(0, 0, 0, 0.5)',
-                  }}
-                >
-                  {/* 50% 2HKO threshold line */}
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      left: '50%',
-                      top: 0,
-                      bottom: 0,
-                      width: '1px',
-                      background: 'rgba(255, 255, 255, 0.24)',
-                      zIndex: 3,
-                    }}
-                  />
-
-                  {/* Minimum Guaranteed Damage Fill */}
-                  <motion.div
-                    initial={false}
-                    animate={{ width: `${minDamagePctClamped}%` }}
-                    transition={gaugeTransition}
-                    style={{
-                      position: 'absolute',
-                      left: 0,
-                      top: 0,
-                      bottom: 0,
-                      background: damageGaugeTheme.solidBg,
-                      boxShadow: minDamagePctClamped > 0 ? damageGaugeTheme.glow : 'none',
-                      zIndex: 1,
-                    }}
-                  />
-
-                  {/* 16-Roll Min-to-Max Variance Band */}
-                  <motion.div
-                    initial={false}
-                    animate={{
-                      left: `${minDamagePctClamped}%`,
-                      width: `${damageSpreadWidthPct}%`,
-                    }}
-                    transition={gaugeTransition}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      bottom: 0,
-                      background: damageGaugeTheme.spreadBg,
-                      borderLeft: damageSpreadWidthPct > 0.5 ? '1px solid rgba(255, 255, 255, 0.55)' : 'none',
-                      borderRight: damageSpreadWidthPct > 0.5 ? '1px solid rgba(255, 255, 255, 0.7)' : 'none',
-                      zIndex: 2,
-                    }}
-                  />
-                </div>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginTop: '5px',
-                    fontSize: '10px',
-                    fontWeight: 700,
-                    color: '#94a3b8',
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                >
-                  <span>0%</span>
-                  <span>50% (2HKO)</span>
-                  <span>100% (OHKO)</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Defender HP Interactive Bar Gauge */}
-            <div className="space-y-1.5 bg-slate-950/50 p-3 rounded-xl border border-glass">
-              <div className="flex justify-between items-center text-xs mb-1">
-                <span className="font-bold text-slate-300">Defender HP Impact:</span>
-                <span className="font-mono text-slate-400 font-bold" style={{ fontVariantNumeric: 'tabular-nums' }}>{defMaxHp} Max HP</span>
-              </div>
-
-              {/* Advanced HP Bar with Motion-driven Smooth Glide */}
-              <div className="damage-bar-track relative">
-                {/* Remaining Max Bar */}
+              <div className="calc-gauge-track">
+                <div className="calc-gauge-tick" aria-hidden="true" />
                 <motion.div
                   initial={false}
-                  animate={{ width: `${Math.max(0, Math.min(100, remMaxPct))}%` }}
+                  animate={{ width: `${minDamagePctClamped}%` }}
                   transition={gaugeTransition}
-                  className={`damage-bar-fill ${remMaxPct <= 0 ? 'bg-slate-700' : remMaxPct < 25 ? 'ohko' : remMaxPct < 50 ? 'high' : 'low'}`}
-                  style={{ transition: 'none' }}
+                  className={`calc-gauge-fill tone-${gaugeTone}`}
                 />
-                {/* Damage Chunk Highlight */}
                 <motion.div
                   initial={false}
                   animate={{
-                    left: `${Math.max(0, Math.min(100, remMinPct))}%`,
-                    width: `${Math.max(0, Math.min(100, remMaxPct - remMinPct))}%`
+                    left: `${minDamagePctClamped}%`,
+                    width: `${damageSpreadWidthPct}%`,
                   }}
                   transition={gaugeTransition}
-                  className="absolute top-0 bottom-0 bg-rose-500/80 shadow-[0_0_10px_rgba(244,63,94,0.8)] border-l border-white/40"
+                  className={`calc-gauge-spread tone-${gaugeTone} ${damageSpreadWidthPct > 0.5 ? 'has-band' : ''}`}
                 />
               </div>
 
-              <div className="flex justify-between items-center text-[11px] text-slate-300 font-medium">
-                <span>Remaining after hit:</span>
-                <span className="font-mono font-bold text-amber-300" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {remMinHp} – {remMaxHp} HP ({remMinPct}% – {remMaxPct}%)
-                </span>
-              </div>
-            </div>
-
-            {/* 16 Discrete Damage Rolls */}
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-center text-xs">
-                <span className="font-bold text-slate-300">16 Discrete Damage Rolls:</span>
-                <span className="text-[10px] text-emerald-400 font-bold">Green = KOs Target</span>
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {singleCalcResult.rolls.map((roll, idx) => {
-                  const isKo = roll >= defMaxHp;
-                  return (
-                    <div
-                      key={idx}
-                      style={{ fontVariantNumeric: 'tabular-nums' }}
-                      className={`text-center py-1 rounded text-xs font-mono font-extrabold border transition-all ${
-                        isKo
-                          ? 'bg-emerald-950/70 border-emerald-500 text-emerald-300 shadow-sm'
-                          : 'bg-slate-950/80 border-glass text-slate-300'
-                      }`}
-                    >
-                      {roll}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Environmental / Field Conditions */}
-            <div className="pt-2 border-t border-glass space-y-2">
-              <span className="text-xs font-bold text-slate-300 block">Battle Conditions & Weather</span>
-              <div className="flex flex-wrap gap-1.5">
-                {(['None', 'Sun', 'Rain', 'Sandstorm', 'Snow'] as const).map((w) => (
-                  <button
-                    key={w}
-                    onClick={() => setField({ ...field, weather: w === 'None' ? undefined : w })}
-                    className={`text-[10px] font-bold px-2 py-1 rounded-lg border transition-all ${
-                      (field.weather === w || (!field.weather && w === 'None'))
-                        ? 'bg-indigo-600 border-indigo-400 text-white'
-                        : 'bg-slate-950/60 border-glass text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {w}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {(['None', 'Electric', 'Grassy', 'Psychic', 'Misty'] as const).map((t) => (
-                  <button
-                    key={t}
-                    onClick={() => setField({ ...field, terrain: t === 'None' ? undefined : t })}
-                    className={`text-[10px] font-bold px-2 py-1 rounded-lg border transition-all ${
-                      (field.terrain === t || (!field.terrain && t === 'None'))
-                        ? 'bg-emerald-700 border-emerald-400 text-white'
-                        : 'bg-slate-950/60 border-glass text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {t} Terrain
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex gap-1.5 pt-1">
-                <button
-                  onClick={() => setField({ ...field, reflect: !field.reflect })}
-                  className={`text-[10px] font-bold px-2 py-1 rounded-lg border flex-1 transition-all ${
-                    field.reflect ? 'bg-amber-600 border-amber-400 text-white' : 'bg-slate-950/60 border-glass text-slate-400'
-                  }`}
-                >
-                  Reflect
-                </button>
-                <button
-                  onClick={() => setField({ ...field, lightScreen: !field.lightScreen })}
-                  className={`text-[10px] font-bold px-2 py-1 rounded-lg border flex-1 transition-all ${
-                    field.lightScreen ? 'bg-cyan-600 border-cyan-400 text-white' : 'bg-slate-950/60 border-glass text-slate-400'
-                  }`}
-                >
-                  Light Screen
-                </button>
-                <button
-                  onClick={() => setField({ ...field, auroraVeil: !field.auroraVeil })}
-                  className={`text-[10px] font-bold px-2 py-1 rounded-lg border flex-1 transition-all ${
-                    field.auroraVeil ? 'bg-purple-600 border-purple-400 text-white' : 'bg-slate-950/60 border-glass text-slate-400'
-                  }`}
-                >
-                  Aurora Veil
-                </button>
-              </div>
-            </div>
-
-            {/* Other moves comparison against this exact Defender */}
-            <div className="pt-2 border-t border-glass space-y-1.5">
-              <span className="text-xs font-bold text-slate-300 block">All Learnset Attacks vs. this Spread:</span>
-              <div className="space-y-1 max-h-36 overflow-y-auto">
-                {attackerMovesetResults.map(({ move, result }) => (
-                  <div
-                    key={move.id}
-                    onClick={() => setSelectedMoveId(move.id)}
-                    className={`p-2 rounded-xl border flex justify-between items-center cursor-pointer transition-all ${
-                      selectedMoveId === move.id
-                        ? 'bg-indigo-950 border-indigo-400'
-                        : 'bg-slate-950/60 border-glass hover:bg-slate-900'
-                    }`}
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-white">{move.name}</div>
-                      <div className="text-[10px] text-slate-400">{move.type} • {move.category}</div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-xs font-mono font-bold text-sky-300">
-                        {result.minPercent}% – {result.maxPercent}%
-                      </div>
-                      <div className="text-[10px] font-bold" style={{ color: getVerdictBadgeStyle(result.koVerdict).text }}>
-                        {result.koVerdict}
-                      </div>
-                    </div>
-                  </div>
-                ))}
+              <div className="calc-gauge-scale tnum">
+                <span>0%</span>
+                <span>50% (2HKO)</span>
+                <span>100% (OHKO)</span>
               </div>
             </div>
           </div>
 
-          
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* LEFT: Attacker Column (4 Cols) */}
-          <div className="config-panel glass-panel rounded-2xl p-6 relative overflow-hidden space-y-4 pb-4">
-            <div className="calc-header flex justify-between items-center" style={{ height: '44px', minHeight: '44px', gap: '8px' }}>
-              <h3 className="font-extrabold text-sm text-indigo-400 flex items-center gap-1.5" style={{ whiteSpace: 'nowrap', margin: 0 }}>
-                <Swords size={16} /> Attacker (Offense)
-              </h3>
-              {playerTeam.length > 0 && (
-                <select
-                  className="input-base text-[11px]"
-                  style={{ width: 'auto', maxWidth: '165px', height: '26px', padding: '0 8px' }}
-                  onChange={(e) => {
-                    const picked = playerTeam.find((p) => p.id === e.target.value);
-                    if (picked) {
-                      setAttackerSpeciesId(picked.speciesId);
-                      setAttackerItem(isItemLockedInRegMC(picked.item) ? 'none' : picked.item);
-                      setAttackerNature(picked.nature);
-                      setAttackerAbility(picked.ability);
-                      setAttackerEvs({
-                        hp: picked.evs.hp > 32 ? Math.round((picked.evs.hp / 252) * 32) : picked.evs.hp,
-                        attack: picked.evs.attack > 32 ? Math.round((picked.evs.attack / 252) * 32) : picked.evs.attack,
-                        defense: picked.evs.defense > 32 ? Math.round((picked.evs.defense / 252) * 32) : picked.evs.defense,
-                        spAtk: picked.evs.spAtk > 32 ? Math.round((picked.evs.spAtk / 252) * 32) : picked.evs.spAtk,
-                        spDef: picked.evs.spDef > 32 ? Math.round((picked.evs.spDef / 252) * 32) : picked.evs.spDef,
-                        speed: picked.evs.speed > 32 ? Math.round((picked.evs.speed / 252) * 32) : picked.evs.speed
-                      });
-                    }
-                  }}
-                >
-                  <option value="">Load from Team...</option>
-                  {playerTeam.map((p) => (
-                    <option key={p.id} value={p.id}>{p.nickname}</option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {/* Species Select & Types */}
-            <div className="flex gap-3 items-center">
-              <img
-                src={attackerSpecies.spriteUrl}
-                alt={attackerSpecies.name}
-                className="w-16 h-16 object-contain drop-shadow"
-              />
-              <div className="flex-1">
-                <select
-                  className="input-base w-full text-xs font-bold"
-                  value={attackerSpeciesId}
-                  onChange={(e) => {
-                    setAttackerSpeciesId(e.target.value);
-                    const spec = POKEMON_ROSTER.find((s) => s.id === e.target.value);
-                    if (spec) {
-                      setAttackerAbility(spec.abilities[0]);
-                      if (spec.learnset.length > 0) setSelectedMoveId(spec.learnset[0]);
-                    }
-                  }}
-                >
-                  {POKEMON_ROSTER.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-                <div className="flex gap-1 mt-1.5 flex-wrap">
-                  {attackerSpecies.types.map((t) => (
-                    <span key={t} className={`type-tag type-${t.toLowerCase()}`} style={{ fontSize: '0.55rem', padding: '0.05rem 0.35rem' }}>
-                      {t}
-                    </span>
-                  ))}
+          {/* TELEMETRY GRID: HP Impact & Rolls + Conditions & Learnset */}
+          <div className="calc-telemetry-grid">
+            <div className="calc-panel">
+              {/* Defender HP Interactive Bar Gauge */}
+              <div className="calc-subcard">
+                <div className="calc-row-between">
+                  <span className="calc-section-label">Defender HP Impact</span>
+                  <span className="calc-mono-muted tnum">{defMaxHp} Max HP</span>
                 </div>
-              </div>
-            </div>
 
-            {/* Nature, Ability, Item, Status */}
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div>
-                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Held Item</label>
-                <select
-                  className="input-base w-full text-[11px] py-1"
-                  value={attackerItem}
-                  onChange={(e) => {
-                    if (!isItemLockedInRegMC(e.target.value)) {
-                      setAttackerItem(e.target.value);
-                    }
-                  }}
-                >
-                  {HELD_ITEMS.map((item) => (
-                    <option
-                      key={item.id}
-                      value={item.id}
-                      disabled={Boolean(item.lockedInRegMC)}
-                    >
-                      {item.lockedInRegMC ? `${item.name} (Locked · Reg M-C)` : item.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Nature</label>
-                <select
-                  className="input-base w-full text-[11px] py-1"
-                  value={attackerNature}
-                  onChange={(e) => setAttackerNature(e.target.value)}
-                >
-                  {NATURES.map((n) => (
-                    <option key={n.name} value={n.name}>
-                      {n.name} {n.plus && n.minus ? `(+${STAT_DISPLAY_NAMES[n.plus]}, -${STAT_DISPLAY_NAMES[n.minus]})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Ability</label>
-                <select
-                  className="input-base w-full text-[11px] py-1"
-                  value={attackerAbility}
-                  onChange={(e) => setAttackerAbility(e.target.value)}
-                >
-                  {attackerSpecies.abilities.map((ab) => (
-                    <option key={ab} value={ab}>{ab}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Status</label>
-                <select
-                  className="input-base w-full text-[11px] py-1"
-                  value={attackerStatus}
-                  onChange={(e) => setAttackerStatus(e.target.value)}
-                >
-                  <option value="None">Healthy</option>
-                  <option value="Burn">Burned (0.5x Phys Atk)</option>
-                  <option value="Paralysis">Paralyzed (0.5x Spe)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Stat Stage Boosts */}
-            <div className="bg-slate-950/60 p-2.5 rounded-xl border border-glass space-y-2">
-              <span className="text-[11px] font-bold text-slate-300 block">Attacker Stat Boosts:</span>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-                <div>
-                  <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-400">Atk Stage</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${attackerAtkStage > 0 ? 'text-emerald-400' : attackerAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-                      {attackerAtkStage > 0 ? `+${attackerAtkStage}` : attackerAtkStage}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-6}
-                    max={6}
-                    value={attackerAtkStage}
-                    onChange={(e) => setAttackerAtkStage(Number(e.target.value))}
-                    className="calc-slider"
+                <div className="calc-hp-track">
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${Math.max(0, Math.min(100, remMaxPct))}%` }}
+                    transition={hpBarTransition}
+                    className={`calc-hp-rem ${hpRemBand}`}
+                  />
+                  <motion.div
+                    initial={false}
+                    animate={{
+                      left: `${Math.max(0, Math.min(100, remMinPct))}%`,
+                      width: `${Math.max(0, Math.min(100, remMaxPct - remMinPct))}%`,
+                    }}
+                    transition={hpBarTransition}
+                    className="calc-hp-chunk"
                   />
                 </div>
 
-                <div>
-                  <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-400">SpA Stage</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${attackerSpAtkStage > 0 ? 'text-emerald-400' : attackerSpAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-                      {attackerSpAtkStage > 0 ? `+${attackerSpAtkStage}` : attackerSpAtkStage}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-6}
-                    max={6}
-                    value={attackerSpAtkStage}
-                    onChange={(e) => setAttackerSpAtkStage(Number(e.target.value))}
-                    className="calc-slider"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-400">Def Stage</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${attackerDefStage > 0 ? 'text-emerald-400' : attackerDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-                      {attackerDefStage > 0 ? `+${attackerDefStage}` : attackerDefStage}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-6}
-                    max={6}
-                    value={attackerDefStage}
-                    onChange={(e) => setAttackerDefStage(Number(e.target.value))}
-                    className="calc-slider"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-400">SpD Stage</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${attackerSpDefStage > 0 ? 'text-emerald-400' : attackerSpDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-                      {attackerSpDefStage > 0 ? `+${attackerSpDefStage}` : attackerSpDefStage}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-6}
-                    max={6}
-                    value={attackerSpDefStage}
-                    onChange={(e) => setAttackerSpDefStage(Number(e.target.value))}
-                    className="calc-slider"
-                  />
+                <div className="calc-row-between">
+                  <span className="calc-mono-muted">Remaining after hit:</span>
+                  <span className="calc-mono-gold tnum">
+                    {remMinHp} – {remMaxHp} HP ({remMinPct}% – {remMaxPct}%)
+                  </span>
                 </div>
               </div>
-            </div>
 
-            {/* 6-STAT SP SLIDERS */}
-            <div className="space-y-2 pt-2 border-t border-glass">
-              <div className="flex justify-between items-center">
-                <span className="text-xs font-extrabold text-white flex items-center gap-1">
-                  <Zap size={14} className="text-amber-400" /> Stat Points (0–32 SP)
-                </span>
-                <span className={`text-[11px] font-mono font-bold ${totalAttackerEvs > 66 ? 'text-rose-400' : 'text-slate-400'}`}>
-                  {totalAttackerEvs}/66 SP
-                </span>
-              </div>
-
-              {/* Quick SP Presets */}
-              <div className="flex gap-1 flex-wrap">
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setAttackerEvs({ hp: 2, attack: 32, defense: 0, spAtk: 0, spDef: 0, speed: 32 })}
-                >
-                  32 Atk / Spe
-                </button>
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setAttackerEvs({ hp: 2, attack: 0, defense: 0, spAtk: 32, spDef: 0, speed: 32 })}
-                >
-                  32 SpA / Spe
-                </button>
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setAttackerEvs({ hp: 32, attack: 32, defense: 2, spAtk: 0, spDef: 0, speed: 0 })}
-                >
-                  32 HP / Atk
-                </button>
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5 text-slate-400"
-                  onClick={() => setAttackerEvs({ hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 })}
-                >
-                  Reset
-                </button>
-                <button
-                  className={`btn-secondary text-[10px] px-1.5 py-0.5 ${attackerIvs.speed === 0 ? 'bg-amber-600 text-white font-bold' : 'text-slate-400'}`}
-                  onClick={() => setAttackerIvs((prev) => ({ ...prev, speed: prev.speed === 0 ? 31 : 0 }))}
-                  title="Toggle 0 Speed IV for Trick Room"
-                >
-                  {attackerIvs.speed === 0 ? '0 Spe IV' : '31 Spe IV'}
-                </button>
-                <button
-                  className={`btn-secondary text-[10px] px-1.5 py-0.5 ${attackerIvs.attack === 0 ? 'bg-amber-600 text-white font-bold' : 'text-slate-400'}`}
-                  onClick={() => setAttackerIvs((prev) => ({ ...prev, attack: prev.attack === 0 ? 31 : 0 }))}
-                  title="Toggle 0 Atk IV for Foul Play / confusion"
-                >
-                  {attackerIvs.attack === 0 ? '0 Atk IV' : '31 Atk IV'}
-                </button>
-              </div>
-
-              {/* SP Sliders */}
-              {(['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'] as StatKey[]).map((stat) => (
-                <div key={stat} className="stat-slider-row">
-                  <span className="stat-slider-label">{STAT_DISPLAY_NAMES[stat]}</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={32}
-                    step={1}
-                    value={attackerEvs[stat]}
-                    onChange={(e) => handleSetAttackerEv(stat, Number(e.target.value))}
-                    className="stat-slider-track accent-indigo-500"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    max={32}
-                    step={1}
-                    value={attackerEvs[stat]}
-                    onChange={(e) => handleSetAttackerEv(stat, Number(e.target.value))}
-                    className="stat-slider-num"
-                  />
-                  <div className="w-12 text-right font-mono font-bold text-xs text-indigo-300">
-                    {attackerActiveState.maxStats[stat]}
-                  </div>
+              {/* 16 Discrete Damage Rolls */}
+              <div className="calc-subcard">
+                <div className="calc-row-between">
+                  <span className="calc-section-label">16 Discrete Damage Rolls</span>
+                  <span className="calc-ko-hint">Emerald = KOs Target</span>
                 </div>
-              ))}
-            </div>
-
-            {/* Live Stat Readout */}
-            <div className="grid grid-cols-6 gap-1 bg-slate-950/80 p-2 rounded-xl border border-glass text-center">
-              {(['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'] as StatKey[]).map((stat) => (
-                <div key={stat} className="stat-chip">
-                  <span className="stat-chip-name">{STAT_DISPLAY_NAMES[stat]}</span>
-                  <span className="stat-chip-val">{attackerActiveState.maxStats[stat]}</span>
-                </div>
-              ))}
-            </div>
-
-            {/* Attack Selection */}
-            <div className="pt-2 border-t border-glass space-y-2">
-              <div className="flex justify-between items-center">
-                <span className="text-xs font-extrabold text-white">Select Attack</span>
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5 text-sky-400"
-                  onClick={() => setShowCustomMovePicker(!showCustomMovePicker)}
-                >
-                  {showCustomMovePicker ? 'Show Learnset' : 'Search All Moves'}
-                </button>
-              </div>
-
-              {showCustomMovePicker ? (
-                <div className="space-y-1.5">
-                  <input
-                    type="text"
-                    placeholder="Search 194 moves database..."
-                    value={customMoveSearch}
-                    onChange={(e) => setCustomMoveSearch(e.target.value)}
-                    className="input-base w-full text-xs py-1"
-                  />
-                  <div className="max-h-40 overflow-y-auto space-y-1 bg-slate-950 p-1.5 rounded-xl border border-glass">
-                    {Object.values(MOVES_DATABASE)
-                      .filter((m) => m.name.toLowerCase().includes(customMoveSearch.toLowerCase()))
-                      .slice(0, 15)
-                      .map((m) => (
-                        <button
-                          key={m.id}
-                          onClick={() => {
-                            setSelectedMoveId(m.id);
-                            setShowCustomMovePicker(false);
-                          }}
-                          className={`w-full text-left text-xs p-1.5 rounded-lg flex justify-between items-center transition-all ${
-                            selectedMoveId === m.id ? 'bg-indigo-600 text-white' : 'hover:bg-slate-800 text-slate-300'
-                          }`}
-                        >
-                          <span className="font-bold">{m.name}</span>
-                          <span className="text-[10px] opacity-75">{m.type} • {m.power || 0} BP</span>
-                        </button>
-                      ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-1.5">
-                  {attackerSpecies.learnset.map((mId) => {
-                    const mObj = MOVES_DATABASE[mId];
-                    if (!mObj) return null;
-                    const isSelected = selectedMoveId === mId;
+                <div className="calc-rolls-grid">
+                  {singleCalcResult.rolls.map((roll, idx) => {
+                    const isKo = roll >= defMaxHp;
                     return (
-                      <button
-                        key={mId}
-                        onClick={() => setSelectedMoveId(mId)}
-                        className={`btn-move move-type-${mObj.type.toLowerCase()} p-2 text-left rounded-xl transition-all ${
-                          isSelected ? 'ring-2 ring-white shadow-lg' : 'opacity-90'
-                        }`}
-                      >
-                        <div className="font-bold text-xs text-white">{mObj.name}</div>
-                        <div className="flex justify-between items-center text-[10px] text-slate-300 mt-1">
-                          <span className={`type-tag type-${mObj.type.toLowerCase()}`} style={{ fontSize: '0.5rem', padding: '0.05rem 0.25rem' }}>
-                            {mObj.type}
-                          </span>
-                          <span>{mObj.power ? `${mObj.power} BP` : 'Status'}</span>
-                        </div>
-                      </button>
+                      <div key={idx} className={`calc-roll-cell tnum ${isKo ? 'is-ko' : ''}`}>
+                        {roll}
+                      </div>
                     );
                   })}
                 </div>
-              )}
+              </div>
+            </div>
+
+            <div className="calc-panel">
+              {/* Environmental / Field Conditions */}
+              <div className="calc-subcard">
+                <span className="calc-section-label">Battle Conditions &amp; Weather</span>
+                <div className="calc-cond-row">
+                  {(['None', 'Sun', 'Rain', 'Sandstorm', 'Snow'] as const).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setField({ ...field, weather: w === 'None' ? undefined : w })}
+                      className={`calc-cond-btn ${
+                        field.weather === w || (!field.weather && w === 'None') ? 'active-signal' : ''
+                      }`}
+                    >
+                      {w}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="calc-cond-row">
+                  {(['None', 'Electric', 'Grassy', 'Psychic', 'Misty'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setField({ ...field, terrain: t === 'None' ? undefined : t })}
+                      className={`calc-cond-btn ${
+                        field.terrain === t || (!field.terrain && t === 'None') ? 'active-emerald' : ''
+                      }`}
+                    >
+                      {t} Terrain
+                    </button>
+                  ))}
+                </div>
+
+                <div className="calc-cond-row">
+                  <button
+                    type="button"
+                    onClick={() => setField({ ...field, reflect: !field.reflect })}
+                    className={`calc-cond-btn flex-one ${field.reflect ? 'active-gold' : ''}`}
+                  >
+                    Reflect
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setField({ ...field, lightScreen: !field.lightScreen })}
+                    className={`calc-cond-btn flex-one ${field.lightScreen ? 'active-signal' : ''}`}
+                  >
+                    Light Screen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setField({ ...field, auroraVeil: !field.auroraVeil })}
+                    className={`calc-cond-btn flex-one ${field.auroraVeil ? 'active-signal' : ''}`}
+                  >
+                    Aurora Veil
+                  </button>
+                </div>
+              </div>
+
+              {/* Other moves comparison */}
+              <div className="calc-subcard">
+                <span className="calc-section-label">All Learnset Attacks vs. this Spread</span>
+                <div className="calc-learnset-list">
+                  {attackerMovesetResults.map(({ move, result }) => (
+                    <button
+                      key={move.id}
+                      type="button"
+                      onClick={() => setSelectedMoveId(move.id)}
+                      className={`calc-learnset-item ${selectedMoveId === move.id ? 'active' : ''}`}
+                    >
+                      <div>
+                        <div className="calc-learnset-name">{move.name}</div>
+                        <div className="calc-learnset-meta">{move.type} · {move.category}</div>
+                      </div>
+                      <div>
+                        <div className="calc-learnset-pct tnum">
+                          {result.minPercent}% – {result.maxPercent}%
+                        </div>
+                        <div className={`calc-verdict-text tier-${getVerdictTier(result.koVerdict)}`}>
+                          {result.koVerdict}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* RIGHT: Defender Column (4 Cols) */}
-          <div className="config-panel glass-panel rounded-2xl p-6 relative overflow-hidden space-y-4 pb-4">
-            <div className="calc-header flex justify-between items-center" style={{ height: '44px', minHeight: '44px', gap: '8px' }}>
-              <h3 className="font-extrabold text-sm text-sky-400 flex items-center gap-1.5" style={{ whiteSpace: 'nowrap', margin: 0 }}>
-                <Shield size={16} /> Defender (Target)
-              </h3>
-              <div className="flex gap-1 items-center">
-                {(['incineroar', 'archaludon', 'kingambit'] as const).map((quickId) => (
-                  <button
-                    key={quickId}
-                    className="btn-secondary text-[10px] capitalize"
-                    style={{ height: '26px', padding: '0 8px', display: 'inline-flex', alignItems: 'center' }}
-                    onClick={() => {
-                      setDefenderSpeciesId(quickId);
-                      const s = POKEMON_ROSTER.find(p => p.id === quickId);
-                      if (s) setDefenderAbility(s.abilities[0]);
+          {/* ATTACKER & DEFENDER BUILDERS */}
+          <div className="calc-builders-grid">
+            {/* LEFT: Attacker Column */}
+            <div className="calc-side-card">
+              <div className="calc-side-head">
+                <h3 className="calc-side-title offense">
+                  <Swords size={16} /> Attacker (Offense)
+                </h3>
+                {playerTeam.length > 0 && (
+                  <select
+                    className="calc-team-select"
+                    onChange={(e) => {
+                      const picked = playerTeam.find((p) => p.id === e.target.value);
+                      if (picked) {
+                        setAttackerSpeciesId(picked.speciesId);
+                        setAttackerItem(isItemLockedInRegMC(picked.item) ? 'none' : picked.item);
+                        setAttackerNature(picked.nature);
+                        setAttackerAbility(picked.ability);
+                        setAttackerEvs({
+                          hp: picked.evs.hp > 32 ? Math.round((picked.evs.hp / 252) * 32) : picked.evs.hp,
+                          attack: picked.evs.attack > 32 ? Math.round((picked.evs.attack / 252) * 32) : picked.evs.attack,
+                          defense: picked.evs.defense > 32 ? Math.round((picked.evs.defense / 252) * 32) : picked.evs.defense,
+                          spAtk: picked.evs.spAtk > 32 ? Math.round((picked.evs.spAtk / 252) * 32) : picked.evs.spAtk,
+                          spDef: picked.evs.spDef > 32 ? Math.round((picked.evs.spDef / 252) * 32) : picked.evs.spDef,
+                          speed: picked.evs.speed > 32 ? Math.round((picked.evs.speed / 252) * 32) : picked.evs.speed
+                        });
+                      }
                     }}
                   >
-                    {quickId}
+                    <option value="">Load from Team...</option>
+                    {playerTeam.map((p) => (
+                      <option key={p.id} value={p.id}>{p.nickname}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {/* Species Select & Types */}
+              <div className="calc-species-row">
+                <img src={attackerSpecies.spriteUrl} alt={attackerSpecies.name} className="calc-species-sprite" />
+                <div className="calc-species-meta">
+                  <select
+                    className="calc-select"
+                    value={attackerSpeciesId}
+                    onChange={(e) => {
+                      setAttackerSpeciesId(e.target.value);
+                      const spec = POKEMON_ROSTER.find((s) => s.id === e.target.value);
+                      if (spec) {
+                        setAttackerAbility(spec.abilities[0]);
+                        if (spec.learnset.length > 0) setSelectedMoveId(spec.learnset[0]);
+                      }
+                    }}
+                  >
+                    {POKEMON_ROSTER.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                  <div className="calc-type-row">
+                    {attackerSpecies.types.map((t) => (
+                      <span key={t} className={`type-tag type-${t.toLowerCase()} calc-compact-type`}>
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Nature, Ability, Item, Status */}
+              <div className="calc-field-grid">
+                <div>
+                  <label className="calc-field-label">Held Item</label>
+                  <select
+                    className="calc-select-sm"
+                    value={attackerItem}
+                    onChange={(e) => {
+                      if (!isItemLockedInRegMC(e.target.value)) {
+                        setAttackerItem(e.target.value);
+                      }
+                    }}
+                  >
+                    {HELD_ITEMS.map((item) => (
+                      <option
+                        key={item.id}
+                        value={item.id}
+                        disabled={Boolean(item.lockedInRegMC)}
+                      >
+                        {item.lockedInRegMC ? `${item.name} (Locked · Reg M-C)` : item.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="calc-field-label">Nature</label>
+                  <select
+                    className="calc-select-sm"
+                    value={attackerNature}
+                    onChange={(e) => setAttackerNature(e.target.value)}
+                  >
+                    {NATURES.map((n) => (
+                      <option key={n.name} value={n.name}>
+                        {n.name} {n.plus && n.minus ? `(+${STAT_DISPLAY_NAMES[n.plus]}, -${STAT_DISPLAY_NAMES[n.minus]})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="calc-field-label">Ability</label>
+                  <select
+                    className="calc-select-sm"
+                    value={attackerAbility}
+                    onChange={(e) => setAttackerAbility(e.target.value)}
+                  >
+                    {attackerSpecies.abilities.map((ab) => (
+                      <option key={ab} value={ab}>{ab}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="calc-field-label">Status</label>
+                  <select
+                    className="calc-select-sm"
+                    value={attackerStatus}
+                    onChange={(e) => setAttackerStatus(e.target.value)}
+                  >
+                    <option value="None">Healthy</option>
+                    <option value="Burn">Burned (0.5x Phys Atk)</option>
+                    <option value="Paralysis">Paralyzed (0.5x Spe)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Stat Stage Boosts */}
+              <div className="calc-subcard">
+                <span className="calc-section-label">Attacker Stat Boosts</span>
+                <div className="calc-boost-grid">
+                  {(
+                    [
+                      { label: 'Atk Stage', val: attackerAtkStage, set: setAttackerAtkStage },
+                      { label: 'SpA Stage', val: attackerSpAtkStage, set: setAttackerSpAtkStage },
+                      { label: 'Def Stage', val: attackerDefStage, set: setAttackerDefStage },
+                      { label: 'SpD Stage', val: attackerSpDefStage, set: setAttackerSpDefStage },
+                    ] as const
+                  ).map((stage) => (
+                    <div key={stage.label}>
+                      <div className="calc-boost-head">
+                        <span>{stage.label}</span>
+                        <span className={`calc-boost-val tnum ${stage.val > 0 ? 'pos' : stage.val < 0 ? 'neg' : 'zero'}`}>
+                          {stage.val > 0 ? `+${stage.val}` : stage.val}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-6}
+                        max={6}
+                        value={stage.val}
+                        onChange={(e) => stage.set(Number(e.target.value))}
+                        className="calc-range"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 6-STAT SP SLIDERS */}
+              <div className="calc-sp-section">
+                <div className="calc-row-between">
+                  <span className="calc-sp-title offense">
+                    <Zap size={14} /> Stat Points (0–32 SP)
+                  </span>
+                  <span className={`calc-sp-cap tnum ${totalAttackerEvs > 66 ? 'over' : ''}`}>
+                    {totalAttackerEvs}/66 SP
+                  </span>
+                </div>
+
+                <div className="calc-presets">
+                  <button
+                    type="button"
+                    className="calc-preset-btn"
+                    onClick={() => setAttackerEvs({ hp: 2, attack: 32, defense: 0, spAtk: 0, spDef: 0, speed: 32 })}
+                  >
+                    32 Atk / Spe
                   </button>
+                  <button
+                    type="button"
+                    className="calc-preset-btn"
+                    onClick={() => setAttackerEvs({ hp: 2, attack: 0, defense: 0, spAtk: 32, spDef: 0, speed: 32 })}
+                  >
+                    32 SpA / Spe
+                  </button>
+                  <button
+                    type="button"
+                    className="calc-preset-btn"
+                    onClick={() => setAttackerEvs({ hp: 32, attack: 32, defense: 2, spAtk: 0, spDef: 0, speed: 0 })}
+                  >
+                    32 HP / Atk
+                  </button>
+                  <button
+                    type="button"
+                    className="calc-preset-btn"
+                    onClick={() => setAttackerEvs({ hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 })}
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    className={`calc-preset-btn ${attackerIvs.speed === 0 ? 'active' : ''}`}
+                    onClick={() => setAttackerIvs((prev) => ({ ...prev, speed: prev.speed === 0 ? 31 : 0 }))}
+                    title="Toggle 0 Speed IV for Trick Room"
+                  >
+                    {attackerIvs.speed === 0 ? '0 Spe IV' : '31 Spe IV'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`calc-preset-btn ${attackerIvs.attack === 0 ? 'active' : ''}`}
+                    onClick={() => setAttackerIvs((prev) => ({ ...prev, attack: prev.attack === 0 ? 31 : 0 }))}
+                    title="Toggle 0 Atk IV for Foul Play / confusion"
+                  >
+                    {attackerIvs.attack === 0 ? '0 Atk IV' : '31 Atk IV'}
+                  </button>
+                </div>
+
+                {(['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'] as StatKey[]).map((stat) => (
+                  <div key={stat} className="calc-sp-slider-row">
+                    <span className="calc-sp-stat-label">{STAT_DISPLAY_NAMES[stat]}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={32}
+                      step={1}
+                      value={attackerEvs[stat]}
+                      onChange={(e) => handleSetAttackerEv(stat, Number(e.target.value))}
+                      className="calc-range"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={32}
+                      step={1}
+                      value={attackerEvs[stat]}
+                      onChange={(e) => handleSetAttackerEv(stat, Number(e.target.value))}
+                      className="calc-sp-num"
+                    />
+                    <div className="calc-stat-final offense tnum">
+                      {attackerActiveState.maxStats[stat]}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Live Stat Readout */}
+              <div className="calc-stat-strip">
+                {(['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'] as StatKey[]).map((stat) => (
+                  <div key={stat} className="calc-stat-chip">
+                    <span className="calc-stat-chip-name">{STAT_DISPLAY_NAMES[stat]}</span>
+                    <span className="calc-stat-chip-val tnum">{attackerActiveState.maxStats[stat]}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Attack Selection */}
+              <div className="calc-attack-section">
+                <div className="calc-row-between">
+                  <span className="calc-section-label">Select Attack</span>
+                  <button
+                    type="button"
+                    className="calc-link-btn"
+                    onClick={() => setShowCustomMovePicker(!showCustomMovePicker)}
+                  >
+                    {showCustomMovePicker ? 'Show Learnset' : 'Search All Moves'}
+                  </button>
+                </div>
+
+                {showCustomMovePicker ? (
+                  <div className="calc-move-search-box">
+                    <input
+                      type="text"
+                      placeholder="Search 194 moves database..."
+                      value={customMoveSearch}
+                      onChange={(e) => setCustomMoveSearch(e.target.value)}
+                      className="calc-select-sm"
+                    />
+                    <div className="calc-move-search-list">
+                      {Object.values(MOVES_DATABASE)
+                        .filter((m) => m.name.toLowerCase().includes(customMoveSearch.toLowerCase()))
+                        .slice(0, 15)
+                        .map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedMoveId(m.id);
+                              setShowCustomMovePicker(false);
+                            }}
+                            className={`calc-move-search-btn ${selectedMoveId === m.id ? 'active' : ''}`}
+                          >
+                            <span className="calc-learnset-name">{m.name}</span>
+                            <span className="calc-learnset-meta tnum">{m.type} · {m.power || 0} BP</span>
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="calc-move-grid">
+                    {attackerSpecies.learnset.map((mId) => {
+                      const mObj = MOVES_DATABASE[mId];
+                      if (!mObj) return null;
+                      const isSelected = selectedMoveId === mId;
+                      return (
+                        <button
+                          key={mId}
+                          type="button"
+                          onClick={() => setSelectedMoveId(mId)}
+                          className={`calc-move-btn ${isSelected ? 'selected' : ''}`}
+                          style={{ ['--tc' as string]: TYPE_COLORS[mObj.type] || '#38bdf8' }}
+                        >
+                          <div className="calc-move-name">{mObj.name}</div>
+                          <div className="calc-move-meta tnum">
+                            <span className={`type-tag type-${mObj.type.toLowerCase()} calc-compact-type`}>
+                              {mObj.type}
+                            </span>
+                            <span>{mObj.power ? `${mObj.power} BP` : 'Status'}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* RIGHT: Defender Column */}
+            <div className="calc-side-card">
+              <div className="calc-side-head">
+                <h3 className="calc-side-title defense">
+                  <Shield size={16} /> Defender (Target)
+                </h3>
+                <div className="calc-quick-targets">
+                  {(['incineroar', 'archaludon', 'kingambit'] as const).map((quickId) => (
+                    <button
+                      key={quickId}
+                      type="button"
+                      className="calc-mini-chip"
+                      onClick={() => {
+                        setDefenderSpeciesId(quickId);
+                        const s = POKEMON_ROSTER.find(p => p.id === quickId);
+                        if (s) setDefenderAbility(s.abilities[0]);
+                      }}
+                    >
+                      {quickId}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Defender Species Select & Types */}
+              <div className="calc-species-row">
+                <img src={defenderSpecies.spriteUrl} alt={defenderSpecies.name} className="calc-species-sprite" />
+                <div className="calc-species-meta">
+                  <select
+                    className="calc-select"
+                    value={defenderSpeciesId}
+                    onChange={(e) => {
+                      setDefenderSpeciesId(e.target.value);
+                      const spec = POKEMON_ROSTER.find((s) => s.id === e.target.value);
+                      if (spec) setDefenderAbility(spec.abilities[0]);
+                    }}
+                  >
+                    {POKEMON_ROSTER.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                  <div className="calc-type-row">
+                    {defenderSpecies.types.map((t) => (
+                      <span key={t} className={`type-tag type-${t.toLowerCase()} calc-compact-type`}>
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Defender Config: Nature, Ability, Item, Status */}
+              <div className="calc-field-grid">
+                <div>
+                  <label className="calc-field-label">Held Item</label>
+                  <select
+                    className="calc-select-sm"
+                    value={defenderItem}
+                    onChange={(e) => {
+                      if (!isItemLockedInRegMC(e.target.value)) {
+                        setDefenderItem(e.target.value);
+                      }
+                    }}
+                  >
+                    {HELD_ITEMS.map((item) => (
+                      <option
+                        key={item.id}
+                        value={item.id}
+                        disabled={Boolean(item.lockedInRegMC)}
+                      >
+                        {item.lockedInRegMC ? `${item.name} (Locked · Reg M-C)` : item.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="calc-field-label">Nature</label>
+                  <select
+                    className="calc-select-sm"
+                    value={defenderNature}
+                    onChange={(e) => setDefenderNature(e.target.value)}
+                  >
+                    {NATURES.map((n) => (
+                      <option key={n.name} value={n.name}>
+                        {n.name} {n.plus && n.minus ? `(+${STAT_DISPLAY_NAMES[n.plus]}, -${STAT_DISPLAY_NAMES[n.minus]})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="calc-field-label">Ability</label>
+                  <select
+                    className="calc-select-sm"
+                    value={defenderAbility}
+                    onChange={(e) => setDefenderAbility(e.target.value)}
+                  >
+                    {defenderSpecies.abilities.map((ab) => (
+                      <option key={ab} value={ab}>{ab}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="calc-field-label">Status</label>
+                  <select
+                    className="calc-select-sm"
+                    value={defenderStatus}
+                    onChange={(e) => setDefenderStatus(e.target.value)}
+                  >
+                    <option value="None">Healthy</option>
+                    <option value="Burn">Burned</option>
+                    <option value="Paralysis">Paralyzed</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Defender Stat Stages */}
+              <div className="calc-subcard">
+                <span className="calc-section-label">Defender Stat Boosts</span>
+                <div className="calc-boost-grid">
+                  {(
+                    [
+                      { label: 'Atk Stage', val: defenderAtkStage, set: setDefenderAtkStage },
+                      { label: 'SpA Stage', val: defenderSpAtkStage, set: setDefenderSpAtkStage },
+                      { label: 'Def Stage', val: defenderDefStage, set: setDefenderDefStage },
+                      { label: 'SpD Stage', val: defenderSpDefStage, set: setDefenderSpDefStage },
+                    ] as const
+                  ).map((stage) => (
+                    <div key={stage.label}>
+                      <div className="calc-boost-head">
+                        <span>{stage.label}</span>
+                        <span className={`calc-boost-val tnum ${stage.val > 0 ? 'pos' : stage.val < 0 ? 'neg' : 'zero'}`}>
+                          {stage.val > 0 ? `+${stage.val}` : stage.val}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-6}
+                        max={6}
+                        value={stage.val}
+                        onChange={(e) => stage.set(Number(e.target.value))}
+                        className="calc-range"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 6-STAT DEFENDER SP SLIDERS */}
+              <div className="calc-sp-section">
+                <div className="calc-row-between">
+                  <span className="calc-sp-title defense">
+                    <Zap size={14} /> Defender Stat Points (0–32 SP)
+                  </span>
+                  <span className={`calc-sp-cap tnum ${totalDefenderEvs > 66 ? 'over' : ''}`}>
+                    {totalDefenderEvs}/66 SP
+                  </span>
+                </div>
+
+                <div className="calc-presets">
+                  <button
+                    type="button"
+                    className="calc-preset-btn"
+                    onClick={() => setDefenderEvs({ hp: 32, attack: 0, defense: 32, spAtk: 0, spDef: 2, speed: 0 })}
+                  >
+                    32 HP / Def
+                  </button>
+                  <button
+                    type="button"
+                    className="calc-preset-btn"
+                    onClick={() => setDefenderEvs({ hp: 32, attack: 0, defense: 2, spAtk: 0, spDef: 32, speed: 0 })}
+                  >
+                    32 HP / SpD
+                  </button>
+                  <button
+                    type="button"
+                    className="calc-preset-btn"
+                    onClick={() => setDefenderEvs({ hp: 32, attack: 0, defense: 17, spAtk: 0, spDef: 17, speed: 0 })}
+                  >
+                    Balanced Bulk
+                  </button>
+                  <button
+                    type="button"
+                    className="calc-preset-btn"
+                    onClick={() => setDefenderEvs({ hp: 2, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 32 })}
+                  >
+                    Uninvested (2 HP)
+                  </button>
+                  <button
+                    type="button"
+                    className="calc-preset-btn"
+                    onClick={() => setDefenderEvs({ hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 })}
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    className={`calc-preset-btn ${defenderIvs.speed === 0 ? 'active' : ''}`}
+                    onClick={() => setDefenderIvs((prev) => ({ ...prev, speed: prev.speed === 0 ? 31 : 0 }))}
+                    title="Toggle 0 Speed IV for Trick Room"
+                  >
+                    {defenderIvs.speed === 0 ? '0 Spe IV' : '31 Spe IV'}
+                  </button>
+                </div>
+
+                {(['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'] as StatKey[]).map((stat) => (
+                  <div key={stat} className="calc-sp-slider-row">
+                    <span className="calc-sp-stat-label">{STAT_DISPLAY_NAMES[stat]}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={32}
+                      step={1}
+                      value={defenderEvs[stat]}
+                      onChange={(e) => handleSetDefenderEv(stat, Number(e.target.value))}
+                      className="calc-range"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={32}
+                      step={1}
+                      value={defenderEvs[stat]}
+                      onChange={(e) => handleSetDefenderEv(stat, Number(e.target.value))}
+                      className="calc-sp-num"
+                    />
+                    <div className="calc-stat-final tnum">
+                      {defenderActiveState.maxStats[stat]}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Defender Live Stat Readout */}
+              <div className="calc-stat-strip">
+                {(['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'] as StatKey[]).map((stat) => (
+                  <div key={stat} className="calc-stat-chip">
+                    <span className="calc-stat-chip-name">{STAT_DISPLAY_NAMES[stat]}</span>
+                    <span className="calc-stat-chip-val tnum">{defenderActiveState.maxStats[stat]}</span>
+                  </div>
                 ))}
               </div>
             </div>
-
-            {/* Defender Species Select & Types */}
-            <div className="flex gap-3 items-center">
-              <img
-                src={defenderSpecies.spriteUrl}
-                alt={defenderSpecies.name}
-                className="w-16 h-16 object-contain drop-shadow"
-              />
-              <div className="flex-1">
-                <select
-                  className="input-base w-full text-xs font-bold"
-                  value={defenderSpeciesId}
-                  onChange={(e) => {
-                    setDefenderSpeciesId(e.target.value);
-                    const spec = POKEMON_ROSTER.find((s) => s.id === e.target.value);
-                    if (spec) setDefenderAbility(spec.abilities[0]);
-                  }}
-                >
-                  {POKEMON_ROSTER.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-                <div className="flex gap-1 mt-1.5 flex-wrap">
-                  {defenderSpecies.types.map((t) => (
-                    <span key={t} className={`type-tag type-${t.toLowerCase()}`} style={{ fontSize: '0.55rem', padding: '0.05rem 0.35rem' }}>
-                      {t}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Defender Config: Nature, Ability, Item, Status */}
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div>
-                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Held Item</label>
-                <select
-                  className="input-base w-full text-[11px] py-1"
-                  value={defenderItem}
-                  onChange={(e) => {
-                    if (!isItemLockedInRegMC(e.target.value)) {
-                      setDefenderItem(e.target.value);
-                    }
-                  }}
-                >
-                  {HELD_ITEMS.map((item) => (
-                    <option
-                      key={item.id}
-                      value={item.id}
-                      disabled={Boolean(item.lockedInRegMC)}
-                    >
-                      {item.lockedInRegMC ? `${item.name} (Locked · Reg M-C)` : item.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Nature</label>
-                <select
-                  className="input-base w-full text-[11px] py-1"
-                  value={defenderNature}
-                  onChange={(e) => setDefenderNature(e.target.value)}
-                >
-                  {NATURES.map((n) => (
-                    <option key={n.name} value={n.name}>
-                      {n.name} {n.plus && n.minus ? `(+${STAT_DISPLAY_NAMES[n.plus]}, -${STAT_DISPLAY_NAMES[n.minus]})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Ability</label>
-                <select
-                  className="input-base w-full text-[11px] py-1"
-                  value={defenderAbility}
-                  onChange={(e) => setDefenderAbility(e.target.value)}
-                >
-                  {defenderSpecies.abilities.map((ab) => (
-                    <option key={ab} value={ab}>{ab}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] text-slate-400 font-bold block mb-0.5">Status</label>
-                <select
-                  className="input-base w-full text-[11px] py-1"
-                  value={defenderStatus}
-                  onChange={(e) => setDefenderStatus(e.target.value)}
-                >
-                  <option value="None">Healthy</option>
-                  <option value="Burn">Burned</option>
-                  <option value="Paralysis">Paralyzed</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Defender Stat Stages */}
-            <div className="bg-slate-950/60 p-2.5 rounded-xl border border-glass space-y-2">
-              <span className="text-[11px] font-bold text-slate-300 block">Defender Stat Boosts:</span>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-                <div>
-                  <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-400">Atk Stage</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${defenderAtkStage > 0 ? 'text-emerald-400' : defenderAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-                      {defenderAtkStage > 0 ? `+${defenderAtkStage}` : defenderAtkStage}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-6}
-                    max={6}
-                    value={defenderAtkStage}
-                    onChange={(e) => setDefenderAtkStage(Number(e.target.value))}
-                    className="calc-slider"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-400">SpA Stage</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${defenderSpAtkStage > 0 ? 'text-emerald-400' : defenderSpAtkStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-                      {defenderSpAtkStage > 0 ? `+${defenderSpAtkStage}` : defenderSpAtkStage}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-6}
-                    max={6}
-                    value={defenderSpAtkStage}
-                    onChange={(e) => setDefenderSpAtkStage(Number(e.target.value))}
-                    className="calc-slider"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-400">Def Stage</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${defenderDefStage > 0 ? 'text-emerald-400' : defenderDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-                      {defenderDefStage > 0 ? `+${defenderDefStage}` : defenderDefStage}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-6}
-                    max={6}
-                    value={defenderDefStage}
-                    onChange={(e) => setDefenderDefStage(Number(e.target.value))}
-                    className="calc-slider"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-400">SpD Stage</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }} className={`font-bold ${defenderSpDefStage > 0 ? 'text-emerald-400' : defenderSpDefStage < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-                      {defenderSpDefStage > 0 ? `+${defenderSpDefStage}` : defenderSpDefStage}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-6}
-                    max={6}
-                    value={defenderSpDefStage}
-                    onChange={(e) => setDefenderSpDefStage(Number(e.target.value))}
-                    className="calc-slider"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 6-STAT DEFENDER SP SLIDERS */}
-            <div className="space-y-2 pt-2 border-t border-glass">
-              <div className="flex justify-between items-center">
-                <span className="text-xs font-extrabold text-white flex items-center gap-1">
-                  <Zap size={14} className="text-sky-400" /> Defender Stat Points (0–32 SP)
-                </span>
-                <span className={`text-[11px] font-mono font-bold ${totalDefenderEvs > 66 ? 'text-rose-400' : 'text-slate-400'}`}>
-                  {totalDefenderEvs}/66 SP
-                </span>
-              </div>
-
-              {/* Defender Quick SP Presets */}
-              <div className="flex gap-1 flex-wrap">
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setDefenderEvs({ hp: 32, attack: 0, defense: 32, spAtk: 0, spDef: 2, speed: 0 })}
-                >
-                  32 HP / Def
-                </button>
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setDefenderEvs({ hp: 32, attack: 0, defense: 2, spAtk: 0, spDef: 32, speed: 0 })}
-                >
-                  32 HP / SpD
-                </button>
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setDefenderEvs({ hp: 32, attack: 0, defense: 17, spAtk: 0, spDef: 17, speed: 0 })}
-                >
-                  Balanced Bulk
-                </button>
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5"
-                  onClick={() => setDefenderEvs({ hp: 2, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 32 })}
-                >
-                  Uninvested (2 HP)
-                </button>
-                <button
-                  className="btn-secondary text-[10px] px-2 py-0.5 text-slate-400"
-                  onClick={() => setDefenderEvs({ hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 })}
-                >
-                  Reset
-                </button>
-                <button
-                  className={`btn-secondary text-[10px] px-1.5 py-0.5 ${defenderIvs.speed === 0 ? 'bg-amber-600 text-white font-bold' : 'text-slate-400'}`}
-                  onClick={() => setDefenderIvs((prev) => ({ ...prev, speed: prev.speed === 0 ? 31 : 0 }))}
-                  title="Toggle 0 Speed IV for Trick Room"
-                >
-                  {defenderIvs.speed === 0 ? '0 Spe IV' : '31 Spe IV'}
-                </button>
-              </div>
-
-              {/* Defender Sliders */}
-              {(['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'] as StatKey[]).map((stat) => (
-                <div key={stat} className="stat-slider-row">
-                  <span className="stat-slider-label">{STAT_DISPLAY_NAMES[stat]}</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={32}
-                    step={1}
-                    value={defenderEvs[stat]}
-                    onChange={(e) => handleSetDefenderEv(stat, Number(e.target.value))}
-                    className="stat-slider-track accent-sky-500"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    max={32}
-                    step={1}
-                    value={defenderEvs[stat]}
-                    onChange={(e) => handleSetDefenderEv(stat, Number(e.target.value))}
-                    className="stat-slider-num"
-                  />
-                  <div className="w-12 text-right font-mono font-bold text-xs text-sky-300">
-                    {defenderActiveState.maxStats[stat]}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Defender Live Stat Readout */}
-            <div className="grid grid-cols-6 gap-1 bg-slate-950/80 p-2 rounded-xl border border-glass text-center">
-              {(['hp', 'attack', 'defense', 'spAtk', 'spDef', 'speed'] as StatKey[]).map((stat) => (
-                <div key={stat} className="stat-chip">
-                  <span className="stat-chip-name">{STAT_DISPLAY_NAMES[stat]}</span>
-                  <span className="stat-chip-val">{defenderActiveState.maxStats[stat]}</span>
-                </div>
-              ))}
-            </div>
-          </div>
           </div>
         </div>
       )}
 
       {/* MULTI-TARGET BENCHMARK MODE */}
       {calcMode === 'MULTI' && (
-        <div className="glass-card p-5 rounded-2xl border border-glass space-y-4">
-          <div className="flex justify-between items-center flex-wrap gap-3">
+        <div className="calc-multi-card">
+          <div className="calc-multi-head">
             <div>
-              <h3 className="font-black text-base text-white flex items-center gap-2">
-                <Users size={20} className="text-indigo-400" /> Multi-Target Benchmark
+              <h3 className="calc-multi-title">
+                <Users size={18} /> Multi-Target Benchmark
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="calc-multi-sub">
                 Benchmarking <strong>{attackerSpecies.name}</strong> ({attackerEvs.attack} Atk / {attackerEvs.spAtk} SpA) with <strong>{activeMove.name}</strong> ({activeMove.power} BP) against {filteredMultiResults.length} targets:
               </p>
             </div>
 
-            <div className="flex gap-1.5 flex-wrap">
+            <div className="calc-multi-actions">
               <button
-                className="btn-secondary text-xs px-2.5 py-1"
+                type="button"
+                className="calc-mini-chip"
                 onClick={() => setShowTargetPicker(!showTargetPicker)}
               >
-                <Plus size={12} className="inline mr-1" /> Pick Targets ({multiDefenderIds.length})
+                <Plus size={12} /> Pick Targets ({multiDefenderIds.length})
               </button>
               <button
-                className="btn-secondary text-xs px-2.5 py-1"
+                type="button"
+                className="calc-mini-chip"
                 onClick={() => setMultiDefenderIds(META_DEFENDER_IDS)}
               >
                 Top Meta (12)
               </button>
               <button
-                className="btn-secondary text-xs px-2.5 py-1"
+                type="button"
+                className="calc-mini-chip"
                 onClick={() => setMultiDefenderIds(POKEMON_ROSTER.map((p) => p.id))}
               >
                 All Roster ({POKEMON_ROSTER.length})
               </button>
               <button
-                className="btn-secondary text-xs px-2.5 py-1 text-slate-400"
+                type="button"
+                className="calc-mini-chip"
                 onClick={() => setMultiDefenderIds([])}
               >
                 Clear
@@ -1524,26 +1332,25 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
             </div>
           </div>
 
-          {/* Search Filter */}
-          <div className="relative">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <div className="calc-search-wrap">
+            <Search size={14} className="calc-search-icon" />
             <input
               type="text"
               placeholder="Search benchmark targets..."
               value={searchTargetQuery}
               onChange={(e) => setSearchTargetQuery(e.target.value)}
-              className="input-base w-full pl-8 text-xs py-1.5"
+              className="calc-search-input"
             />
           </div>
 
-          {/* Target Drawer */}
           {showTargetPicker && (
-            <div className="bg-slate-950 p-3 rounded-xl border border-glass max-h-48 overflow-y-auto grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-1.5">
+            <div className="calc-target-drawer">
               {POKEMON_ROSTER.map((p) => {
                 const isChecked = multiDefenderIds.includes(p.id);
                 return (
                   <button
                     key={p.id}
+                    type="button"
                     onClick={() => {
                       if (isChecked) {
                         setMultiDefenderIds(multiDefenderIds.filter((id) => id !== p.id));
@@ -1551,92 +1358,78 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                         setMultiDefenderIds([...multiDefenderIds, p.id]);
                       }
                     }}
-                    className={`text-xs p-1.5 rounded-lg border text-left flex items-center gap-1.5 transition-all ${
-                      isChecked
-                        ? 'bg-indigo-900/50 border-indigo-400 text-white font-bold'
-                        : 'bg-transparent border-glass text-slate-400 hover:text-white'
-                    }`}
+                    className={`calc-target-toggle ${isChecked ? 'checked' : ''}`}
                   >
-                    {isChecked ? <Check size={12} className="text-emerald-400" /> : <div className="w-3" />}
-                    <span className="truncate">{p.name}</span>
+                    {isChecked ? <Check size={12} className="calc-target-check-icon" /> : <div className="calc-target-spacer" />}
+                    <span className="calc-target-name">{p.name}</span>
                   </button>
                 );
               })}
             </div>
           )}
 
-          {/* Results Table */}
-          <div className="overflow-x-auto rounded-xl border border-glass max-h-[580px] overflow-y-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="sticky top-0 bg-slate-950 border-b border-glass text-slate-300 font-bold z-10">
+          <div className="calc-table-wrap">
+            <table className="calc-multi-table">
+              <thead>
                 <tr>
-                  <th className="p-3">Target Pokémon</th>
-                  <th className="p-3">Typing</th>
-                  <th className="p-3">Bulk (HP/Def/SpD)</th>
-                  <th className="p-3">Damage Range</th>
-                  <th className="p-3">OHKO / 2HKO Verdict</th>
+                  <th>Target Pokémon</th>
+                  <th>Typing</th>
+                  <th>Bulk (HP/Def/SpD)</th>
+                  <th>Damage Range</th>
+                  <th>OHKO / 2HKO Verdict</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody>
                 {filteredMultiResults.map(({ species: spec, defenderState, result }) => {
-                  const badge = getVerdictBadgeStyle(result.koVerdict);
+                  const rowTier = getVerdictTier(result.koVerdict);
+                  const miniBand = result.maxPercent >= 100 ? 'high' : result.maxPercent >= 50 ? 'mid' : 'low';
                   return (
                     <tr
                       key={spec.id}
-                      className="hover:bg-slate-800/30 cursor-pointer transition-colors"
+                      className="calc-multi-row"
                       onClick={() => {
                         setDefenderSpeciesId(spec.id);
                         setCalcMode('1v1');
                       }}
-                      title="Click to inspect in 1v1 EV Matchup Lab"
+                      title="Click to inspect in 1v1 SP Matchup Lab"
                     >
-                      <td className="p-3 flex items-center gap-2.5">
-                        <img src={spec.spriteUrl} alt={spec.name} className="w-9 h-9 object-contain" />
-                        <div>
-                          <div className="font-bold text-white text-xs">{spec.name}</div>
-                          <div className="text-[10px] text-sky-400 hover:underline">Click to test EVs &rarr;</div>
+                      <td>
+                        <div className="calc-multi-target-cell">
+                          <img src={spec.spriteUrl} alt={spec.name} className="calc-multi-sprite" />
+                          <div>
+                            <div className="calc-multi-name">{spec.name}</div>
+                            <div className="calc-multi-hint">Click to test SP →</div>
+                          </div>
                         </div>
                       </td>
-                      <td className="p-3">
-                        <div className="flex gap-1">
+                      <td>
+                        <div className="calc-type-row">
                           {spec.types.map((t) => (
-                            <span key={t} className={`type-tag type-${t.toLowerCase()}`} style={{ fontSize: '0.55rem', padding: '0.05rem 0.35rem' }}>
+                            <span key={t} className={`type-tag type-${t.toLowerCase()} calc-compact-type`}>
                               {t}
                             </span>
                           ))}
                         </div>
                       </td>
-                      <td className="p-3 text-slate-400 font-mono">
+                      <td className="calc-multi-bulk tnum">
                         {defenderState.maxStats.hp} / {defenderState.maxStats.defense} / {defenderState.maxStats.spDef}
                       </td>
-                      <td className="p-3">
-                        <div className="font-extrabold text-white">
+                      <td>
+                        <div className="calc-multi-hp tnum">
                           {result.minDamage} – {result.maxDamage} HP
                         </div>
-                        <div className="text-[11px] text-slate-400 font-mono">
+                        <div className="calc-multi-pct tnum">
                           ({result.minPercent}% – {result.maxPercent}%)
                         </div>
-                        {/* mini bar */}
-                        <div className="w-24 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
+                        <div className="calc-mini-track">
                           <div
-                            className={`h-full ${result.maxPercent >= 100 ? 'bg-emerald-500' : result.maxPercent >= 50 ? 'bg-amber-500' : 'bg-rose-500'}`}
+                            className={`calc-mini-fill ${miniBand}`}
                             style={{ width: `${Math.min(100, result.maxPercent)}%` }}
                           />
                         </div>
                       </td>
-                      <td className="p-3">
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '0.2rem 0.6rem',
-                            borderRadius: '9999px',
-                            fontSize: '0.7rem',
-                            fontWeight: 800,
-                            background: badge.bg,
-                            border: `1px solid ${badge.border}`,
-                            color: badge.text
-                          }}
-                        >
+                      <td>
+                        <span className={`calc-verdict-pill compact tier-${rowTier}`}>
                           {result.koVerdict}
                         </span>
                       </td>

@@ -25,10 +25,13 @@ import { generateRandomCpuTeam } from '../utils/showdownParser';
 import { sanitizePokemonMoves } from '../utils/sanitizePokemon';
 import { BattleCalculator } from './BattleCalculator';
 
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { TeamPreview } from '../battle/TeamPreview';
 import { MatchIntro } from '../battle/MatchIntro';
 import { BattleView } from '../battle/BattleView';
 import { ResultScreen } from '../battle/ResultScreen';
+import { BroadcastPhaseWipe } from './BroadcastLoader';
+import { INSTANT_TRANSITION, MODAL_BACKDROP, MODAL_PANEL } from '../motion/presets';
 import { useAppStore, animSpeedFactor } from '../app/store';
 import type { CpuDifficulty } from '../app/store';
 import { CPU_ARCHETYPES, buildCpuTeam, chooseCpuTurnActions, chooseCpuReplacement } from '../engine/cpuAi';
@@ -170,6 +173,10 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
   // Synchronization refs for multiplayer
   const logsHold = useRef<boolean>(false);
+  const introCompletedRef = useRef<boolean>(false);
+  const osReducedMotion = useReducedMotion();
+  const settingReducedMotion = useAppStore((s) => s.settings.reducedMotion);
+  const reducedMotion = Boolean(osReducedMotion || settingReducedMotion);
   const mySubmittedMonsRef = useRef<CustomPokemon[] | null>(null);
   const oppSubmittedMonsRef = useRef<CustomPokemon[] | null>(null);
   const hostPendingActionsRef = useRef<BattleAction[] | null>(null);
@@ -227,12 +234,15 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     logsHold.current = true;
     logQueue.current = [];
     setActiveLogMessage(null);
+    introCompletedRef.current = false;
 
     // Transition to short loading screen
     setPhase('INTRO');
   };
 
   const handleLoadingComplete = () => {
+    if (introCompletedRef.current) return;
+    introCompletedRef.current = true;
     setPhase('BATTLE');
     triggerEntranceAbilities();
   };
@@ -909,42 +919,11 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
 
 
 
-  
-  if (phase === 'PREVIEW') {
-    const fullTeam = playerTeam.length > 0 ? playerTeam : generateRandomCpuTeam();
-    return (
-      <TeamPreview
-        format={format}
-        playerTeam={fullTeam}
-        requiredPicks={requiredPicks}
-        selectedPickIds={selectedPickIds}
-        isWaitingForOpponentTeam={isWaitingForOpponentTeam}
-        onTogglePick={handleTogglePick}
-        onConfirm={handleConfirmTeamSelection}
-        onExit={onExit}
-      />
-    );
-  }
-
   const resolvedOpponentName =
     opponentName ||
     (roomId === 'LOCAL_SOLO'
       ? CPU_ARCHETYPES.find((a) => a.id === useAppStore.getState().cpuArchetype)?.name ?? 'CPU Challenger'
       : undefined);
-
-  if (phase === 'INTRO') {
-    const myLeads = myActiveIndices.map(i => myTeamState[i]).filter(Boolean);
-    const oppLeads = oppActiveIndices.map(i => opponentTeamState[i]).filter(Boolean);
-    return (
-      <MatchIntro
-        myLeads={myLeads}
-        oppLeads={oppLeads}
-        opponentName={resolvedOpponentName}
-        format={format}
-        onComplete={handleLoadingComplete}
-      />
-    );
-  }
 
   const handleConcede = () => {
     addLog('You forfeited the match.');
@@ -954,33 +933,65 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
     setWinner('Opponent');
   };
 
-  if (winner) {
-    const stats = {
-      turns: Math.max(1, turn),
-      playerFainted: myTeamState.filter((p) => p.isFainted || p.currentHp <= 0).length,
-      opponentFainted: opponentTeamState.filter((p) => p.isFainted || p.currentHp <= 0).length,
-      totalDamageDealt,
-      playerKOs,
-      opponentKOs,
-      megaEvolutionsUsed,
-      battleLog: battleLog.map((entry) => entry.text),
-    };
-    return (
-      <ResultScreen
-        winner={winner}
-        stats={stats}
-        playerTeam={myTeamState}
-        opponentTeam={opponentTeamState}
-        opponentName={resolvedOpponentName}
-        isMultiplayer={roomId !== 'LOCAL_SOLO'}
-        onRematch={onRematch}
-        onExit={onExit}
-      />
-    );
-  }
+  const activeStage = winner ? 'RESULT' : phase;
 
-  return (
-    <>
+  const renderStage = () => {
+    if (activeStage === 'PREVIEW') {
+      const fullTeam = playerTeam.length > 0 ? playerTeam : generateRandomCpuTeam();
+      return (
+        <TeamPreview
+          format={format}
+          playerTeam={fullTeam}
+          requiredPicks={requiredPicks}
+          selectedPickIds={selectedPickIds}
+          isWaitingForOpponentTeam={isWaitingForOpponentTeam}
+          onTogglePick={handleTogglePick}
+          onConfirm={handleConfirmTeamSelection}
+          onExit={onExit}
+        />
+      );
+    }
+
+    if (activeStage === 'INTRO') {
+      const myLeads = myActiveIndices.map(i => myTeamState[i]).filter(Boolean);
+      const oppLeads = oppActiveIndices.map(i => opponentTeamState[i]).filter(Boolean);
+      return (
+        <MatchIntro
+          myLeads={myLeads}
+          oppLeads={oppLeads}
+          opponentName={resolvedOpponentName}
+          format={format}
+          onComplete={handleLoadingComplete}
+        />
+      );
+    }
+
+    if (activeStage === 'RESULT' && winner) {
+      const stats = {
+        turns: Math.max(1, turn),
+        playerFainted: myTeamState.filter((p) => p.isFainted || p.currentHp <= 0).length,
+        opponentFainted: opponentTeamState.filter((p) => p.isFainted || p.currentHp <= 0).length,
+        totalDamageDealt,
+        playerKOs,
+        opponentKOs,
+        megaEvolutionsUsed,
+        battleLog: battleLog.map((entry) => entry.text),
+      };
+      return (
+        <ResultScreen
+          winner={winner}
+          stats={stats}
+          playerTeam={myTeamState}
+          opponentTeam={opponentTeamState}
+          opponentName={resolvedOpponentName}
+          isMultiplayer={roomId !== 'LOCAL_SOLO'}
+          onRematch={onRematch}
+          onExit={onExit}
+        />
+      );
+    }
+
+    return (
       <BattleView
         format={format}
         roomId={roomId}
@@ -1012,80 +1023,129 @@ export const BattleScreen: React.FC<BattleScreenProps> = ({
         onShowCalc={() => setShowBattleCalc(true)}
         onCancelTarget={() => setTargetModalMove(null)}
       />
+    );
+  };
 
-      {pendingReplacements.length > 0 && (
-        <div className="bv-overlay-modal">
-          <div className="bv-replace-shell animate-in">
-            <div className="bv-replace-head">
-              <h3>Send Out Replacement</h3>
-              <p>
-                <strong style={{ color: '#fb7185' }}>{pendingReplacements[0].faintedMonName}</strong> fainted! Choose a bench Pokémon:
-              </p>
-            </div>
-            <div className="bv-replace-grid">
-              {myTeamState.map((pkmn, benchIdx) => {
-                const isCurrentlyActive = myActiveIndices.includes(benchIdx);
-                const isFainted = pkmn.isFainted || pkmn.currentHp <= 0;
-                if (isCurrentlyActive || isFainted) return null;
-                const hpPct = Math.round((pkmn.currentHp / pkmn.maxStats.hp) * 100);
-                return (
-                  <button
-                    key={pkmn.instanceId}
-                    onClick={() => handleChooseReplacement(benchIdx)}
-                    className="bv-replace-card"
-                  >
-                    <img
-                      src={pkmn.activeSpriteUrl || pkmn.species.spriteUrl}
-                      alt={pkmn.nickname}
-                      className="bv-replace-sprite"
-                    />
-                    <div className="bv-replace-info">
-                      <div className="bv-replace-name">{pkmn.nickname}</div>
-                      <div className="bv-replace-sub">Lv. {pkmn.level} · {pkmn.ability}</div>
-                      <div className="bv-replace-bar">
-                        <div
-                          className={`bv-hp-fill ${hpPct < 15 ? 'low' : hpPct < 50 ? 'mid' : 'ok'}`}
-                          style={{ width: `${hpPct}%` }}
-                        />
-                      </div>
-                      <div className="bv-replace-hp">
-                        {pkmn.currentHp} / {pkmn.maxStats.hp} HP
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
+  return (
+    <>
+      <AnimatePresence mode="wait">
+        <BroadcastPhaseWipe key={activeStage} phaseKey={activeStage}>
+          {renderStage()}
+        </BroadcastPhaseWipe>
+      </AnimatePresence>
 
-      {showBattleCalc && (
-        <div className="bv-overlay-modal" onClick={() => setShowBattleCalc(false)}>
-          <div className="bv-calc-modal-shell animate-in" onClick={(e) => e.stopPropagation()}>
-            <button
-              className="bv-calc-close-btn"
-              onClick={() => setShowBattleCalc(false)}
+      <AnimatePresence>
+        {!winner && pendingReplacements.length > 0 && (
+          <motion.div
+            key="battle-replacement-modal"
+            className="bv-overlay-modal"
+            variants={reducedMotion ? undefined : MODAL_BACKDROP}
+            initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+            animate={reducedMotion ? { opacity: 1 } : 'show'}
+            exit={reducedMotion ? { opacity: 0 } : 'exit'}
+            transition={reducedMotion ? INSTANT_TRANSITION : undefined}
+          >
+            <motion.div
+              className="bv-replace-shell"
+              variants={reducedMotion ? undefined : MODAL_PANEL}
+              initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+              animate={reducedMotion ? { opacity: 1 } : 'show'}
+              exit={reducedMotion ? { opacity: 0 } : 'exit'}
+              transition={reducedMotion ? INSTANT_TRANSITION : undefined}
             >
-              ✕ Close Calculator
-            </button>
-            <BattleCalculator
-              playerTeam={myTeamState.map(p => ({
-                id: p.instanceId,
-                speciesId: p.species.id,
-                nickname: p.nickname,
-                level: p.level,
-                item: p.item,
-                ability: p.ability,
-                nature: p.originalNature || 'Adamant',
-                evs: p.originalEvs || { hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 },
-                moves: p.moves.map(m => m.move.id)
-              }))}
-              onBack={() => setShowBattleCalc(false)}
-            />
-          </div>
-        </div>
-      )}
+              <div className="bv-replace-head">
+                <h3>Send Out Replacement</h3>
+                <p>
+                  <strong className="bv-replace-fainted">{pendingReplacements[0].faintedMonName}</strong> fainted! Choose a bench Pokémon:
+                </p>
+              </div>
+              <div className="bv-replace-grid">
+                {myTeamState.map((pkmn, benchIdx) => {
+                  const isCurrentlyActive = myActiveIndices.includes(benchIdx);
+                  const isFainted = pkmn.isFainted || pkmn.currentHp <= 0;
+                  if (isCurrentlyActive || isFainted) return null;
+                  const hpPct = Math.round((pkmn.currentHp / pkmn.maxStats.hp) * 100);
+                  return (
+                    <button
+                      key={pkmn.instanceId}
+                      onClick={() => handleChooseReplacement(benchIdx)}
+                      className="bv-replace-card"
+                    >
+                      <img
+                        src={pkmn.activeSpriteUrl || pkmn.species.spriteUrl}
+                        alt={pkmn.nickname}
+                        className="bv-replace-sprite"
+                      />
+                      <div className="bv-replace-info">
+                        <div className="bv-replace-name">{pkmn.nickname}</div>
+                        <div className="bv-replace-sub">Lv. {pkmn.level} · {pkmn.ability}</div>
+                        <div className="bv-replace-bar">
+                          <div
+                            className={`bv-hp-fill ${hpPct < 15 ? 'low' : hpPct < 50 ? 'mid' : 'ok'}`}
+                            style={{ width: `${hpPct}%` }}
+                          />
+                        </div>
+                        <div className="bv-replace-hp tnum">
+                          {pkmn.currentHp} / {pkmn.maxStats.hp} HP
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {!winner && showBattleCalc && (
+          <motion.div
+            key="battle-calc-modal"
+            className="bv-overlay-modal"
+            variants={reducedMotion ? undefined : MODAL_BACKDROP}
+            initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+            animate={reducedMotion ? { opacity: 1 } : 'show'}
+            exit={reducedMotion ? { opacity: 0 } : 'exit'}
+            transition={reducedMotion ? INSTANT_TRANSITION : undefined}
+            onClick={() => setShowBattleCalc(false)}
+          >
+            <motion.div
+              className="bv-calc-modal-shell"
+              variants={reducedMotion ? undefined : MODAL_PANEL}
+              initial={reducedMotion ? { opacity: 0 } : 'hidden'}
+              animate={reducedMotion ? { opacity: 1 } : 'show'}
+              exit={reducedMotion ? { opacity: 0 } : 'exit'}
+              transition={reducedMotion ? INSTANT_TRANSITION : undefined}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bv-calc-modal-bar">
+                <button
+                  type="button"
+                  className="bv-calc-close-btn"
+                  onClick={() => setShowBattleCalc(false)}
+                >
+                  ✕ Close Calculator
+                </button>
+              </div>
+              <BattleCalculator
+                playerTeam={myTeamState.map(p => ({
+                  id: p.instanceId,
+                  speciesId: p.species.id,
+                  nickname: p.nickname,
+                  level: p.level,
+                  item: p.item,
+                  ability: p.ability,
+                  nature: p.originalNature || 'Adamant',
+                  evs: p.originalEvs || { hp: 0, attack: 0, defense: 0, spAtk: 0, spDef: 0, speed: 0 },
+                  moves: p.moves.map(m => m.move.id)
+                }))}
+                onBack={() => setShowBattleCalc(false)}
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 };

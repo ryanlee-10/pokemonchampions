@@ -154,18 +154,10 @@ export const SettingsPanel: React.FC = () => {
                       <Row title="Opening Broadcast" desc="Re-experience the full 4-act Zenith stadium intro">
                         <button
                           type="button"
-                          className="btn-primary"
+                          className="btn-primary settings-replay-btn"
                           onClick={() => {
                             playSfx('select');
                             triggerReplayIntro();
-                          }}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            padding: '0.62rem 1.15rem',
-                            fontSize: '0.86rem',
-                            whiteSpace: 'nowrap',
                           }}
                         >
                           <Play size={14} fill="currentColor" aria-hidden="true" />

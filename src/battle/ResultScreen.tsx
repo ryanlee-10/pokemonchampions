@@ -17,7 +17,17 @@ import {
 import { useAppStore } from '../app/store';
 import type { ActivePokemonState } from '../types/pokemon';
 import { getSpriteUrls } from './types';
-import { GLIDE_EASE, SNAP_SPRING } from '../motion/presets';
+import {
+  BROADCAST_SPRING,
+  GLIDE_EASE,
+  INSTANT_TRANSITION,
+  PUNCH_SPRING,
+  SNAP_SPRING,
+  STAGE_CONTAINER,
+  STAGE_ITEM,
+} from '../motion/presets';
+import { AnimatedNumber } from '../motion/useAnimatedNumber';
+import '../styles/result-screen.css';
 
 export interface BattleStats {
   turns: number;
@@ -41,17 +51,13 @@ export interface ResultScreenProps {
   onExit: () => void;
 }
 
-const CARD_SPRING = { type: 'spring' as const, stiffness: 320, damping: 32, mass: 0.9 };
-const BADGE_SPRING = { type: 'spring' as const, stiffness: 340, damping: 28, mass: 0.85 };
-const TILE_SPRING = { type: 'spring' as const, stiffness: 380, damping: 34, mass: 0.85 };
-
 const VICTORY_PARTICLES = Array.from({ length: 16 }, (_, i) => ({
   id: i,
   x: `${((i * 37 + 11) % 94) + 3}vw`,
   scale: 0.45 + ((i * 19) % 8) * 0.1,
   duration: 4 + ((i * 13) % 7) * 0.45,
   delay: ((i * 23) % 10) * 0.2,
-  color: i % 2 === 0 ? '#fbbf24' : '#34d399',
+  tone: i % 2 === 0 ? 'is-gold' : 'is-emerald',
 }));
 
 const SquadMiniSprite: React.FC<{ mon: ActivePokemonState; fainted: boolean }> = ({ mon, fainted }) => {
@@ -63,15 +69,7 @@ const SquadMiniSprite: React.FC<{ mon: ActivePokemonState; fainted: boolean }> =
       alt={mon.nickname}
       draggable={false}
       onError={() => setFallback(true)}
-      style={{
-        width: 44,
-        height: 44,
-        objectFit: 'contain',
-        imageRendering: 'pixelated',
-        filter: fainted
-          ? 'grayscale(1) brightness(0.65)'
-          : 'drop-shadow(0 3px 8px rgba(56, 189, 248, 0.35))',
-      }}
+      className={`rs-squad-sprite ${fainted ? 'is-fainted' : ''}`}
     />
   );
 };
@@ -179,207 +177,56 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
     }
   };
 
-  const statsGridVariants = {
-    hidden: {},
-    show: {
-      transition: {
-        staggerChildren: reducedMotion ? 0 : 0.065,
-        delayChildren: reducedMotion ? 0 : 0.2,
-      },
-    },
-  };
-
-  const statTileVariants = {
-    hidden: reducedMotion ? { opacity: 1 } : { opacity: 0, y: 16, scale: 0.95 },
-    show: {
-      opacity: 1,
-      y: 0,
-      scale: 1,
-      transition: reducedMotion ? { duration: 0.01 } : TILE_SPRING,
-    },
-  };
-
-  const themeColors = isVictory
-    ? {
-        primary: '#f59e0b',
-        secondary: '#10b981',
-        bgGlow: 'radial-gradient(ellipse at 50% 30%, rgba(245, 158, 11, 0.28) 0%, rgba(16, 185, 129, 0.15) 45%, transparent 75%)',
-        accentBorder: 'rgba(245, 158, 11, 0.45)',
-        badgeGradient: 'linear-gradient(135deg, #fbbf24 0%, #d97706 50%, #b45309 100%)',
-        title: 'VICTORY!',
-        subtitle: 'Champions Stadium Conquered',
-      }
+  const outcomeThemeClass = isVictory
+    ? 'rs-theme-victory'
     : isDraw
-    ? {
-        primary: '#38bdf8',
-        secondary: '#818cf8',
-        bgGlow: 'radial-gradient(ellipse at 50% 30%, rgba(56, 189, 248, 0.25) 0%, rgba(129, 140, 248, 0.15) 45%, transparent 75%)',
-        accentBorder: 'rgba(56, 189, 248, 0.45)',
-        badgeGradient: 'linear-gradient(135deg, #38bdf8 0%, #6366f1 100%)',
-        title: 'STALEMATE!',
-        subtitle: 'Honorable Draw on the Field',
-      }
-    : {
-        primary: '#f43f5e',
-        secondary: '#9333ea',
-        bgGlow: 'radial-gradient(ellipse at 50% 30%, rgba(244, 63, 94, 0.28) 0%, rgba(147, 51, 234, 0.15) 45%, transparent 75%)',
-        accentBorder: 'rgba(244, 63, 94, 0.45)',
-        badgeGradient: 'linear-gradient(135deg, #f43f5e 0%, #be123c 50%, #881337 100%)',
-        title: 'DEFEAT',
-        subtitle: 'Defeated in Battle — Rise Again',
-      };
+    ? 'rs-theme-draw'
+    : 'rs-theme-defeat';
+
+  const outcomeTitle = isVictory ? 'VICTORY!' : isDraw ? 'STALEMATE!' : 'DEFEAT';
+  const outcomeSubtitle = isVictory
+    ? 'Champions Stadium Conquered'
+    : isDraw
+    ? 'Honorable Draw on the Field'
+    : 'Defeated in Battle — Rise Again';
 
   const renderSquadColumn = (
     title: string,
     team: ActivePokemonState[],
     koMap: Record<string, number> | undefined,
-    accent: string
+    sideClass: 'is-player' | 'is-opp'
   ) => (
-    <div
-      style={{
-        flex: 1,
-        minWidth: 0,
-        background: 'rgba(255, 255, 255, 0.035)',
-        border: '1px solid rgba(255, 255, 255, 0.1)',
-        borderRadius: '18px',
-        padding: '0.85rem',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '0.6rem',
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.5rem',
-        }}
-      >
-        <span
-          style={{
-            fontSize: '0.7rem',
-            fontWeight: 800,
-            letterSpacing: '0.12em',
-            textTransform: 'uppercase',
-            color: accent,
-          }}
-        >
-          {title}
-        </span>
-        <span
-          style={{
-            fontSize: '0.7rem',
-            fontWeight: 700,
-            color: 'rgba(255,255,255,0.55)',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
+    <div className="rs-squad-col">
+      <div className="rs-squad-head">
+        <span className={`rs-squad-title ${sideClass}`}>{title}</span>
+        <span className="rs-squad-alive">
           {team.filter((p) => !p.isFainted && p.currentHp > 0).length}/{team.length} Alive
         </span>
       </div>
       <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: `repeat(${Math.min(Math.max(team.length, 1), 4)}, minmax(0, 1fr))`,
-          gap: '0.5rem',
-        }}
+        className="rs-squad-grid"
+        style={{ ['--squad-cols' as string]: Math.min(Math.max(team.length, 1), 4) }}
       >
         {team.map((mon) => {
           const fainted = mon.isFainted || mon.currentHp <= 0;
           const hpPct = mon.maxStats.hp > 0 ? Math.max(0, Math.round((mon.currentHp / mon.maxStats.hp) * 100)) : 0;
           const kos = koMap?.[mon.instanceId] ?? 0;
           const isMvp = mvpInfo?.mon.instanceId === mon.instanceId;
+          const stateCls = fainted ? 'is-fainted' : isMvp ? 'is-mvp' : 'is-alive';
+          const barCls = hpPct >= 50 ? 'ok' : hpPct >= 15 ? 'mid' : 'low';
+
           return (
-            <div
-              key={mon.instanceId}
-              style={{
-                position: 'relative',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: '0.28rem',
-                padding: '0.5rem 0.35rem',
-                borderRadius: '14px',
-                background: fainted
-                  ? 'rgba(15, 23, 42, 0.55)'
-                  : isMvp
-                  ? 'linear-gradient(160deg, rgba(245, 158, 11, 0.18), rgba(15, 23, 42, 0.78))'
-                  : 'linear-gradient(160deg, rgba(30, 41, 59, 0.62), rgba(15, 23, 42, 0.72))',
-                border: fainted
-                  ? '1px solid rgba(255, 255, 255, 0.08)'
-                  : isMvp
-                  ? '1px solid rgba(251, 191, 36, 0.65)'
-                  : '1px solid rgba(52, 211, 153, 0.38)',
-                boxShadow: fainted
-                  ? 'none'
-                  : isMvp
-                  ? '0 0 18px rgba(245, 158, 11, 0.28)'
-                  : '0 0 14px rgba(16, 185, 129, 0.14)',
-                opacity: fainted ? 0.52 : 1,
-              }}
-            >
-              {kos > 0 && (
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: 4,
-                    right: 4,
-                    padding: '1px 5px',
-                    borderRadius: '999px',
-                    fontSize: '0.6rem',
-                    fontWeight: 900,
-                    background: 'rgba(251, 191, 36, 0.22)',
-                    border: '1px solid rgba(251, 191, 36, 0.6)',
-                    color: '#fde68a',
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                >
-                  {kos} KO
-                </span>
-              )}
+            <div key={mon.instanceId} className={`rs-squad-mon ${stateCls}`}>
+              {kos > 0 && <span className="rs-squad-ko">{kos} KO</span>}
               <SquadMiniSprite mon={mon} fainted={fainted} />
-              <span
-                style={{
-                  fontSize: '0.68rem',
-                  fontWeight: 800,
-                  color: fainted ? 'rgba(255,255,255,0.5)' : '#f8fafc',
-                  maxWidth: '100%',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {mon.nickname}
-              </span>
-              <div
-                style={{
-                  width: '100%',
-                  height: 4,
-                  borderRadius: '999px',
-                  background: 'rgba(0, 0, 0, 0.55)',
-                  overflow: 'hidden',
-                }}
-              >
+              <span className="rs-squad-name">{mon.nickname}</span>
+              <div className="rs-squad-bar">
                 <div
-                  style={{
-                    width: `${hpPct}%`,
-                    height: '100%',
-                    borderRadius: '999px',
-                    background:
-                      hpPct >= 50 ? '#34d399' : hpPct >= 15 ? '#facc15' : '#f43f5e',
-                  }}
+                  className={`rs-squad-bar-fill ${barCls}`}
+                  style={{ width: `${hpPct}%` }}
                 />
               </div>
-              <span
-                style={{
-                  fontSize: '0.6rem',
-                  fontWeight: 800,
-                  letterSpacing: '0.06em',
-                  color: fainted ? '#fda4af' : '#a7f3d0',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
+              <span className={`rs-squad-hp ${fainted ? 'is-fainted' : ''}`}>
                 {fainted ? 'FAINTED' : `${hpPct}% HP`}
               </span>
             </div>
@@ -392,58 +239,18 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
   const megaCount = stats.megaEvolutionsUsed ?? [...playerTeam, ...opponentTeam].filter((p) => p.isMegaEvolved).length;
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 120,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '1rem',
-        background: '#04040c',
-        color: '#fff',
-        fontFamily: "var(--font-display, 'Outfit', sans-serif)",
-        overflow: 'hidden',
-        userSelect: 'none',
-      }}
-    >
+    <div className={`rs-root ${outcomeThemeClass}`}>
       {/* Background radial glow & perspective arena floor */}
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          background: themeColors.bgGlow,
-          pointerEvents: 'none',
-          transition: 'background 1s ease',
-        }}
-      />
-
-      <div
-        style={{
-          position: 'absolute',
-          left: '-20%',
-          right: '-20%',
-          bottom: '-15%',
-          height: '60%',
-          transformOrigin: '50% 0',
-          transform: 'rotateX(68deg)',
-          backgroundImage:
-            'linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px)',
-          backgroundSize: '40px 40px',
-          maskImage: 'linear-gradient(180deg, transparent 0%, #000 30%, transparent 100%)',
-          WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 30%, transparent 100%)',
-          pointerEvents: 'none',
-        }}
-      />
+      <div className="rs-bg-glow" />
+      <div className="rs-arena-grid" />
 
       {/* Floating particles */}
       {isVictory && !reducedMotion && (
-        <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+        <div className="rs-particles-layer">
           {VICTORY_PARTICLES.map((p) => (
             <motion.div
               key={p.id}
+              className={`rs-particle ${p.tone}`}
               initial={{
                 x: p.x,
                 y: '105vh',
@@ -461,14 +268,6 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                 delay: p.delay,
                 ease: 'easeInOut',
               }}
-              style={{
-                position: 'absolute',
-                width: 8,
-                height: 8,
-                borderRadius: '50%',
-                background: p.color,
-                boxShadow: '0 0 12px currentColor',
-              }}
             />
           ))}
         </div>
@@ -476,240 +275,80 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 
       {/* Main Container */}
       <motion.div
-        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.93, y: 22 }}
+        className="rs-card"
+        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={reducedMotion ? { duration: 0.01 } : CARD_SPRING}
-        style={{
-          position: 'relative',
-          zIndex: 10,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          maxWidth: '840px',
-          width: '96%',
-          maxHeight: '94vh',
-          overflowY: 'auto',
-          padding: '1.75rem 1.75rem 1.6rem',
-          borderRadius: '30px',
-          background: 'rgba(10, 11, 26, 0.88)',
-          border: `1.5px solid ${themeColors.accentBorder}`,
-          backdropFilter: 'blur(20px)',
-          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.8), 0 0 40px rgba(0, 0, 0, 0.5)',
-        }}
+        transition={reducedMotion ? INSTANT_TRANSITION : BROADCAST_SPRING}
       >
         {/* Top Row: Badge + Title + Turn Pill */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '1.25rem',
-            flexWrap: 'wrap',
-            marginBottom: '1.15rem',
-            width: '100%',
-          }}
-        >
+        <div className="rs-head">
           <motion.div
+            className="rs-badge"
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: -10, rotate: isVictory ? -10 : 6 }}
             animate={{ opacity: 1, scale: 1, y: 0, rotate: 0 }}
-            transition={reducedMotion ? { duration: 0.01 } : { ...BADGE_SPRING, delay: 0.06 }}
-            style={{
-              position: 'relative',
-              width: '78px',
-              height: '78px',
-              borderRadius: '50%',
-              background: themeColors.badgeGradient,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: `0 0 36px ${themeColors.primary}88, inset 0 2px 8px rgba(255,255,255,0.6)`,
-              flexShrink: 0,
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : { ...PUNCH_SPRING, delay: 0.06 }}
           >
             {isVictory ? (
-              <Trophy size={40} color="#ffffff" style={{ filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.5))' }} />
+              <Trophy size={40} className="rs-badge-icon" />
             ) : isDraw ? (
-              <Swords size={40} color="#ffffff" style={{ filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.5))' }} />
+              <Swords size={40} className="rs-badge-icon" />
             ) : (
-              <ShieldAlert size={40} color="#ffffff" style={{ filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.5))' }} />
+              <ShieldAlert size={40} className="rs-badge-icon" />
             )}
 
-            {isVictory && (
+            {isVictory && !reducedMotion && (
               <motion.div
-                animate={reducedMotion ? undefined : { rotate: 360 }}
-                transition={reducedMotion ? undefined : { duration: 12, repeat: Infinity, ease: 'linear' }}
-                style={{
-                  position: 'absolute',
-                  inset: -9,
-                  borderRadius: '50%',
-                  border: '2px dashed rgba(245, 158, 11, 0.45)',
-                  pointerEvents: 'none',
-                }}
+                className="rs-badge-ring"
+                animate={{ rotate: 360 }}
+                transition={{ duration: 12, repeat: Infinity, ease: 'linear' }}
               />
             )}
           </motion.div>
 
           <motion.div
+            className="rs-title-wrap"
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: reducedMotion ? 0.01 : 0.25, delay: reducedMotion ? 0 : 0.12, ease: GLIDE_EASE }}
-            style={{ textAlign: 'left' }}
+            transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.24, delay: 0.12, ease: GLIDE_EASE }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <h1
-                style={{
-                  fontSize: 'clamp(2.1rem, 4.2vw, 3.1rem)',
-                  fontWeight: 900,
-                  fontStyle: 'italic',
-                  letterSpacing: '0.04em',
-                  margin: 0,
-                  lineHeight: 1,
-                  background: themeColors.badgeGradient,
-                  WebkitBackgroundClip: 'text',
-                  WebkitTextFillColor: 'transparent',
-                }}
-              >
-                {themeColors.title}
-              </h1>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.3rem',
-                  padding: '0.28rem 0.7rem',
-                  borderRadius: '999px',
-                  background: 'rgba(56, 189, 248, 0.15)',
-                  border: '1px solid rgba(56, 189, 248, 0.45)',
-                  color: '#bae6fd',
-                  fontSize: '0.72rem',
-                  fontWeight: 900,
-                  letterSpacing: '0.1em',
-                  textTransform: 'uppercase',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
+            <div className="rs-title-row">
+              <h1 className="rs-title">{outcomeTitle}</h1>
+              <span className="rs-turn-pill">
                 <Clock size={12} /> {stats.turns} {stats.turns === 1 ? 'TURN' : 'TURNS'}
               </span>
             </div>
-            <p
-              style={{
-                fontSize: '0.84rem',
-                fontWeight: 600,
-                color: 'rgba(255, 255, 255, 0.65)',
-                margin: '0.35rem 0 0',
-                letterSpacing: '0.06em',
-                textTransform: 'uppercase',
-              }}
-            >
-              {themeColors.subtitle}
-            </p>
+            <p className="rs-subtitle">{outcomeSubtitle}</p>
           </motion.div>
         </div>
 
         {/* Match MVP Spotlight Card */}
         {mvpInfo && (
           <motion.div
+            className="rs-mvp-card"
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={reducedMotion ? { duration: 0.01 } : { ...TILE_SPRING, delay: 0.16 }}
-            style={{
-              width: '100%',
-              marginBottom: '1rem',
-              padding: '0.85rem 1.15rem',
-              borderRadius: '20px',
-              background:
-                'linear-gradient(125deg, rgba(245, 158, 11, 0.16) 0%, rgba(15, 23, 42, 0.85) 55%, rgba(56, 189, 248, 0.12) 100%)',
-              border: '1px solid rgba(251, 191, 36, 0.45)',
-              boxShadow: '0 10px 26px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '1rem',
-              flexWrap: 'wrap',
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : { ...SNAP_SPRING, delay: 0.16 }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem' }}>
-              <div
-                style={{
-                  width: 58,
-                  height: 58,
-                  borderRadius: '16px',
-                  background: 'radial-gradient(circle, rgba(251, 191, 36, 0.28), rgba(15, 23, 42, 0.85))',
-                  border: '1.5px solid rgba(251, 191, 36, 0.65)',
-                  display: 'grid',
-                  placeItems: 'center',
-                  flexShrink: 0,
-                }}
-              >
+            <div className="rs-mvp-left">
+              <div className="rs-mvp-avatar">
                 <SquadMiniSprite mon={mvpInfo.mon} fainted={!mvpInfo.alive} />
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.35rem',
-                    fontSize: '0.68rem',
-                    fontWeight: 900,
-                    letterSpacing: '0.14em',
-                    color: '#fbbf24',
-                    textTransform: 'uppercase',
-                  }}
-                >
+              <div className="rs-mvp-meta">
+                <span className="rs-mvp-kicker">
                   <Crown size={13} /> MATCH MVP · {mvpInfo.sideLabel}
                 </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '1.25rem', fontWeight: 900, color: '#fff' }}>
-                    {mvpInfo.mon.nickname}
-                  </span>
-                  {mvpInfo.mon.isMegaEvolved && (
-                    <span
-                      style={{
-                        padding: '2px 7px',
-                        borderRadius: '6px',
-                        fontSize: '0.62rem',
-                        fontWeight: 900,
-                        letterSpacing: '0.08em',
-                        background: 'linear-gradient(90deg, #0ea5e9, #a855f7)',
-                        color: '#fff',
-                      }}
-                    >
-                      MEGA
-                    </span>
-                  )}
+                <div className="rs-mvp-name-row">
+                  <span className="rs-mvp-name">{mvpInfo.mon.nickname}</span>
+                  {mvpInfo.mon.isMegaEvolved && <span className="rs-mvp-mega">MEGA</span>}
                 </div>
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
-              <span
-                style={{
-                  padding: '0.35rem 0.75rem',
-                  borderRadius: '999px',
-                  background: 'rgba(251, 191, 36, 0.16)',
-                  border: '1px solid rgba(251, 191, 36, 0.5)',
-                  color: '#fde68a',
-                  fontSize: '0.78rem',
-                  fontWeight: 900,
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
+            <div className="rs-mvp-pills">
+              <span className="rs-mvp-ko-pill">
                 {mvpInfo.kos} {mvpInfo.kos === 1 ? 'KO' : 'KOs'}
               </span>
-              <span
-                style={{
-                  padding: '0.35rem 0.75rem',
-                  borderRadius: '999px',
-                  background: mvpInfo.alive ? 'rgba(16, 185, 129, 0.16)' : 'rgba(244, 63, 94, 0.16)',
-                  border: mvpInfo.alive
-                    ? '1px solid rgba(52, 211, 153, 0.5)'
-                    : '1px solid rgba(251, 113, 133, 0.5)',
-                  color: mvpInfo.alive ? '#a7f3d0' : '#fecdd3',
-                  fontSize: '0.78rem',
-                  fontWeight: 800,
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
+              <span className={`rs-mvp-status-pill ${mvpInfo.alive ? 'is-alive' : 'is-fainted'}`}>
                 {mvpInfo.alive ? `SURVIVOR · ${mvpInfo.hpPct}% HP` : 'FALLEN HERO'}
               </span>
             </div>
@@ -719,230 +358,106 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
         {/* Brought Squads Showcase */}
         {(playerTeam.length > 0 || opponentTeam.length > 0) && (
           <motion.div
+            className="rs-squads-row"
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: reducedMotion ? 0.01 : 0.24, delay: reducedMotion ? 0 : 0.2, ease: GLIDE_EASE }}
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.8rem',
-              width: '100%',
-              marginBottom: '1rem',
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.24, delay: 0.2, ease: GLIDE_EASE }}
           >
-            {playerTeam.length > 0 && renderSquadColumn('Your Squad', playerTeam, stats.playerKOs, '#38bdf8')}
-            {opponentTeam.length > 0 && renderSquadColumn(opponentName, opponentTeam, stats.opponentKOs, '#fb7185')}
+            {playerTeam.length > 0 && renderSquadColumn('Your Squad', playerTeam, stats.playerKOs, 'is-player')}
+            {opponentTeam.length > 0 && renderSquadColumn(opponentName, opponentTeam, stats.opponentKOs, 'is-opp')}
           </motion.div>
         )}
 
         {/* Post-Match Details: Staggered Battle Stats Cards */}
         <motion.div
-          variants={statsGridVariants}
-          initial="hidden"
+          className="rs-kpis"
+          variants={reducedMotion ? undefined : STAGE_CONTAINER}
+          initial={reducedMotion ? false : 'hidden'}
           animate="show"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-            gap: '0.75rem',
-            width: '100%',
-            marginBottom: '1.25rem',
-          }}
         >
           {/* Turns Taken */}
           <motion.div
-            variants={statTileVariants}
+            className="rs-kpi-tile"
+            variants={reducedMotion ? undefined : STAGE_ITEM}
             whileHover={reducedMotion ? undefined : { y: -3 }}
-            transition={SNAP_SPRING}
-            style={{
-              background: 'rgba(255, 255, 255, 0.045)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              borderRadius: '18px',
-              padding: '0.8rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              textAlign: 'center',
-              backdropFilter: 'blur(10px)',
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
           >
-            <div
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: '10px',
-                background: 'rgba(56, 189, 248, 0.15)',
-                color: '#38bdf8',
-                display: 'grid',
-                placeItems: 'center',
-                marginBottom: '0.35rem',
-              }}
-            >
+            <div className="rs-kpi-icon is-turns">
               <Clock size={18} />
             </div>
-            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Turns Played
-            </span>
-            <span style={{ fontSize: '1.45rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.15rem', fontVariantNumeric: 'tabular-nums' }}>
-              {stats.turns}
+            <span className="rs-kpi-label">Turns Played</span>
+            <span className="rs-kpi-val">
+              <AnimatedNumber value={stats.turns} />
             </span>
           </motion.div>
 
           {/* Pokémon Fainted */}
           <motion.div
-            variants={statTileVariants}
+            className="rs-kpi-tile"
+            variants={reducedMotion ? undefined : STAGE_ITEM}
             whileHover={reducedMotion ? undefined : { y: -3 }}
-            transition={SNAP_SPRING}
-            style={{
-              background: 'rgba(255, 255, 255, 0.045)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              borderRadius: '18px',
-              padding: '0.8rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              textAlign: 'center',
-              backdropFilter: 'blur(10px)',
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
           >
-            <div
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: '10px',
-                background: 'rgba(244, 63, 94, 0.15)',
-                color: '#f43f5e',
-                display: 'grid',
-                placeItems: 'center',
-                marginBottom: '0.35rem',
-              }}
-            >
+            <div className="rs-kpi-icon is-ko">
               <Skull size={18} />
             </div>
-            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Pokémon Down
-            </span>
-            <span style={{ fontSize: '1.45rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.15rem', fontVariantNumeric: 'tabular-nums' }}>
-              {stats.playerFainted} <small style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.4)' }}>vs</small> {stats.opponentFainted}
+            <span className="rs-kpi-label">Pokémon Down</span>
+            <span className="rs-kpi-val">
+              <AnimatedNumber value={stats.playerFainted} />{' '}
+              <small className="rs-kpi-sep">vs</small>{' '}
+              <AnimatedNumber value={stats.opponentFainted} />
             </span>
           </motion.div>
 
           {/* Total Damage Dealt */}
           <motion.div
-            variants={statTileVariants}
+            className="rs-kpi-tile"
+            variants={reducedMotion ? undefined : STAGE_ITEM}
             whileHover={reducedMotion ? undefined : { y: -3 }}
-            transition={SNAP_SPRING}
-            style={{
-              background: 'rgba(255, 255, 255, 0.045)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              borderRadius: '18px',
-              padding: '0.8rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              textAlign: 'center',
-              backdropFilter: 'blur(10px)',
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
           >
-            <div
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: '10px',
-                background: 'rgba(16, 185, 129, 0.15)',
-                color: '#10b981',
-                display: 'grid',
-                placeItems: 'center',
-                marginBottom: '0.35rem',
-              }}
-            >
+            <div className="rs-kpi-icon is-dmg">
               <Zap size={18} />
             </div>
-            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Damage Dealt
-            </span>
-            <span style={{ fontSize: '1.45rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.15rem', fontVariantNumeric: 'tabular-nums' }}>
-              {stats.totalDamageDealt} <small style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)' }}>HP</small>
+            <span className="rs-kpi-label">Damage Dealt</span>
+            <span className="rs-kpi-val">
+              <AnimatedNumber value={stats.totalDamageDealt} />{' '}
+              <small className="rs-kpi-unit">HP</small>
             </span>
           </motion.div>
 
           {/* Mega Evolutions Used */}
           <motion.div
-            variants={statTileVariants}
+            className="rs-kpi-tile"
+            variants={reducedMotion ? undefined : STAGE_ITEM}
             whileHover={reducedMotion ? undefined : { y: -3 }}
-            transition={SNAP_SPRING}
-            style={{
-              background: 'rgba(255, 255, 255, 0.045)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              borderRadius: '18px',
-              padding: '0.8rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              textAlign: 'center',
-              backdropFilter: 'blur(10px)',
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
           >
-            <div
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: '10px',
-                background: 'rgba(168, 85, 247, 0.16)',
-                color: '#c084fc',
-                display: 'grid',
-                placeItems: 'center',
-                marginBottom: '0.35rem',
-              }}
-            >
+            <div className="rs-kpi-icon is-mega">
               <Sparkles size={18} />
             </div>
-            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Mega Evolutions
-            </span>
-            <span style={{ fontSize: '1.45rem', fontWeight: 900, color: '#fff', fontStyle: 'italic', marginTop: '0.15rem', fontVariantNumeric: 'tabular-nums' }}>
-              {megaCount}
+            <span className="rs-kpi-label">Mega Evolutions</span>
+            <span className="rs-kpi-val">
+              <AnimatedNumber value={megaCount} />
             </span>
           </motion.div>
         </motion.div>
 
         {/* Bottom Action Buttons */}
         <motion.div
+          className="rs-actions"
           initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: reducedMotion ? 0.01 : 0.26, delay: reducedMotion ? 0 : 0.34, ease: GLIDE_EASE }}
-          style={{
-            display: 'flex',
-            gap: '0.75rem',
-            width: '100%',
-            justifyContent: 'center',
-            flexWrap: 'wrap',
-          }}
+          transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.24, delay: 0.32, ease: GLIDE_EASE }}
         >
           {/* Rematch Button */}
           <motion.button
             type="button"
+            className="rs-btn rs-btn-rematch"
             onClick={onRematch}
             whileHover={reducedMotion ? undefined : { y: -2, scale: 1.02 }}
             whileTap={reducedMotion ? undefined : { scale: 0.98 }}
-            transition={SNAP_SPRING}
-            style={{
-              flex: '1 1 180px',
-              padding: '0.9rem 1.25rem',
-              borderRadius: '16px',
-              background: themeColors.badgeGradient,
-              color: '#fff',
-              border: 'none',
-              fontWeight: 800,
-              fontSize: '0.92rem',
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.55rem',
-              boxShadow: `0 8px 24px ${themeColors.primary}55`,
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
           >
             <RotateCcw size={17} />
             <span>Rematch</span>
@@ -951,38 +466,11 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
           {/* Copy Battle Log Button */}
           <motion.button
             type="button"
+            className={`rs-btn rs-btn-copy ${copied ? 'is-copied' : ''}`}
             onClick={handleCopyLog}
-            whileHover={
-              reducedMotion
-                ? undefined
-                : {
-                    y: -2,
-                    scale: 1.02,
-                    backgroundColor: copied ? 'rgba(16, 185, 129, 0.28)' : 'rgba(56, 189, 248, 0.2)',
-                  }
-            }
+            whileHover={reducedMotion ? undefined : { y: -2, scale: 1.02 }}
             whileTap={reducedMotion ? undefined : { scale: 0.98 }}
-            transition={SNAP_SPRING}
-            style={{
-              flex: '1 1 180px',
-              padding: '0.9rem 1.25rem',
-              borderRadius: '16px',
-              background: copied ? 'rgba(16, 185, 129, 0.22)' : 'rgba(56, 189, 248, 0.12)',
-              color: copied ? '#a7f3d0' : '#e0f2fe',
-              border: copied
-                ? '1.5px solid rgba(52, 211, 153, 0.7)'
-                : '1.5px solid rgba(56, 189, 248, 0.45)',
-              fontWeight: 800,
-              fontSize: '0.92rem',
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.55rem',
-              backdropFilter: 'blur(8px)',
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
           >
             {copied ? <Check size={17} /> : <Copy size={17} />}
             <span>{copied ? 'Copied Log!' : 'Copy Battle Log'}</span>
@@ -991,28 +479,11 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
           {/* Back to Menu / Lobby Button */}
           <motion.button
             type="button"
+            className="rs-btn rs-btn-exit"
             onClick={onExit}
-            whileHover={reducedMotion ? undefined : { y: -2, scale: 1.02, backgroundColor: 'rgba(255, 255, 255, 0.14)', borderColor: '#ffffff' }}
+            whileHover={reducedMotion ? undefined : { y: -2, scale: 1.02 }}
             whileTap={reducedMotion ? undefined : { scale: 0.98 }}
-            transition={SNAP_SPRING}
-            style={{
-              flex: '1 1 180px',
-              padding: '0.9rem 1.25rem',
-              borderRadius: '16px',
-              background: 'rgba(255, 255, 255, 0.08)',
-              color: '#fff',
-              border: '1.5px solid rgba(255, 255, 255, 0.2)',
-              fontWeight: 800,
-              fontSize: '0.92rem',
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.55rem',
-              backdropFilter: 'blur(8px)',
-            }}
+            transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
           >
             <ArrowLeft size={17} />
             <span>{isMultiplayer ? 'Back to Lobby' : 'Back to Menu'}</span>

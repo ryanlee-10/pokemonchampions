@@ -1,8 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import type { BattleFormat, CustomPokemon, PlayerTeam } from './types/pokemon';
 import { POKEMON_ROSTER } from './data/pokemonRoster';
 import { MainMenu } from './components/MainMenu';
+import { BroadcastLoader } from './components/BroadcastLoader';
 import { LeftRail } from './app/LeftRail';
 import { MusicPopover } from './app/MusicPopover';
 import { SettingsPanel } from './app/SettingsPanel';
@@ -12,6 +13,7 @@ import { audioManager } from './audio/audioManager';
 import { CinematicIntro } from './intro/CinematicIntro';
 import type { TeambuilderTab } from './screens/TeambuilderHub';
 import { sanitizePokemonMoves, sanitizeTeam } from './utils/sanitizePokemon';
+import { GLIDE_EASE } from './motion/presets';
 import './styles/zenith.css';
 
 const Lobby = lazy(() => import('./components/Lobby').then((m) => ({ default: m.Lobby })));
@@ -19,28 +21,6 @@ const BattleScreen = lazy(() => import('./components/BattleScreen').then((m) => 
 const CpuSetup = lazy(() => import('./screens/CpuSetup').then((m) => ({ default: m.CpuSetup })));
 const ProfileScreen = lazy(() => import('./screens/ProfileScreen').then((m) => ({ default: m.ProfileScreen })));
 const TeambuilderHub = lazy(() => import('./screens/TeambuilderHub').then((m) => ({ default: m.TeambuilderHub })));
-
-const SCREEN_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-
-function StadiumLoadingFallback() {
-  return (
-    <div className="stadium-loader" role="status" aria-live="polite" aria-label="Loading Stadium">
-      <div className="stadium-loader-orb" aria-hidden="true">
-        <span className="stadium-loader-ring outer" />
-        <span className="stadium-loader-ring inner" />
-        <span className="stadium-loader-core" />
-      </div>
-      <div className="stadium-loader-meta">
-        <span className="stadium-loader-label">SYNCING STADIUM MODULE</span>
-        <span className="stadium-loader-bars" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </span>
-      </div>
-    </div>
-  );
-}
 
 function createStarterPokemon(speciesId: string): CustomPokemon {
   const spec = POKEMON_ROSTER.find((s) => s.id === speciesId) || POKEMON_ROSTER[0];
@@ -175,115 +155,124 @@ export function App() {
         : 'cinematic';
 
   return (
-    <div className="zenith-app">
-      {screen !== 'BATTLE' && <LeftRail screen={screen} onNavigate={setScreen} />}
-      <main className={`zenith-main ${screen === 'BATTLE' ? 'is-battle' : ''}`}>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={screen === 'TEAMBUILDER' ? `tb-${tbTab}` : screen}
-            className="screen-wrap"
-            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.992 }}
-            animate={{
-              opacity: 1,
-              y: 0,
-              scale: 1,
-              transition: { duration: reduceMotion ? 0.01 : 0.24, ease: SCREEN_EASE },
-            }}
-            exit={
-              reduceMotion
-                ? { opacity: 0, transition: { duration: 0.01 } }
-                : { opacity: 0, y: -6, scale: 0.995, transition: { duration: 0.11, ease: SCREEN_EASE } }
-            }
-          >
-            {screen === 'MAIN_MENU' && (
-              <MainMenu
-                teamCount={teams.length}
-                activeTeam={activeTeam}
-                activeTeamName={teams[activeTeamIdx]?.name || 'Alpha Squad'}
-                onMultiplayer={() => setScreen('MULTIPLAYER')}
-                onCpu={() => setScreen('CPU')}
-                onQuickBattle={() => { setFormat('Doubles'); handleStartGame(true, 'LOCAL_SOLO'); }}
-                onTeambuilder={() => openTeambuilder('Boxes')}
-                onTraining={() => openTeambuilder('Training')}
-                onDamageCalc={() => openTeambuilder('Damage Calc')}
-              />
-            )}
-            <Suspense fallback={<StadiumLoadingFallback />}>
-              {screen === 'MULTIPLAYER' && (
-                <Lobby
-                  format={format}
-                  onFormatChange={setFormat}
-                  team={activeTeam}
-                  teams={teams}
-                  activeTeamIdx={activeTeamIdx}
-                  onSelectTeamIdx={setActiveTeamIdx}
-                  onBackToMenu={() => setScreen('MAIN_MENU')}
-                  onTeambuilder={() => openTeambuilder('Boxes')}
-                  onStartGame={handleStartGame}
-                />
-              )}
-              {screen === 'CPU' && (
-                <CpuSetup
-                  initialFormat={format}
-                  team={activeTeam}
-                  teams={teams}
-                  activeTeamIdx={activeTeamIdx}
-                  onSelectTeamIdx={setActiveTeamIdx}
-                  onBack={() => setScreen('MAIN_MENU')}
-                  onTeambuilder={() => openTeambuilder('Boxes')}
-                  onStart={(f) => { setFormat(f); handleStartGame(true, 'LOCAL_SOLO'); }}
-                />
-              )}
-              {screen === 'TEAMBUILDER' && (
-                <TeambuilderHub
-                  initialTab={tbTab}
+    <MotionConfig reducedMotion={reduceMotion ? 'always' : 'user'}>
+      <div className="zenith-app">
+        {screen !== 'BATTLE' && <LeftRail screen={screen} onNavigate={setScreen} />}
+        <main className={`zenith-main ${screen === 'BATTLE' ? 'is-battle' : ''}`}>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={screen === 'TEAMBUILDER' ? `tb-${tbTab}` : screen}
+              className="screen-wrap"
+              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                transition: { duration: reduceMotion ? 0.01 : 0.2, ease: GLIDE_EASE },
+              }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.01 } }
+                  : { opacity: 0, y: -6, transition: { duration: 0.11, ease: GLIDE_EASE } }
+              }
+            >
+              {screen === 'MAIN_MENU' && (
+                <MainMenu
+                  teamCount={teams.length}
                   activeTeam={activeTeam}
-                  pcBox={pcBox}
-                  teams={teams}
-                  onUpdateTeam={handleUpdateActiveTeam}
-                  onUpdatePcBox={setPcBox}
-                  onUpdateTeams={setTeams}
-                  onUpdatePokemon={handleUpdatePokemonInRoster}
-                  onBackToMenu={() => setScreen('MAIN_MENU')}
+                  activeTeamName={teams[activeTeamIdx]?.name || 'Alpha Squad'}
+                  onMultiplayer={() => setScreen('MULTIPLAYER')}
+                  onCpu={() => setScreen('CPU')}
+                  onQuickBattle={() => { setFormat('Doubles'); handleStartGame(true, 'LOCAL_SOLO'); }}
+                  onTeambuilder={() => openTeambuilder('Boxes')}
+                  onTraining={() => openTeambuilder('Training')}
+                  onDamageCalc={() => openTeambuilder('Damage Calc')}
                 />
               )}
-              {screen === 'PROFILE' && <ProfileScreen />}
-              {screen === 'BATTLE' && (
-                <BattleScreen
-                  key={battleKey}
-                  format={format}
-                  playerTeam={activeTeam}
-                  isHost={isHost}
-                  roomId={roomId}
-                  onRematch={() => setBattleKey((k) => k + 1)}
-                  onExit={() => setScreen('MAIN_MENU')}
-                />
-              )}
-            </Suspense>
-          </motion.div>
-        </AnimatePresence>
-      </main>
-      <MusicPopover />
-      <SettingsPanel />
+              <Suspense
+                fallback={
+                  <BroadcastLoader
+                    variant="fullscreen"
+                    label="SYNCING STADIUM MODULE"
+                    sublabel="REGULATION SET M-C"
+                  />
+                }
+              >
+                {screen === 'MULTIPLAYER' && (
+                  <Lobby
+                    format={format}
+                    onFormatChange={setFormat}
+                    team={activeTeam}
+                    teams={teams}
+                    activeTeamIdx={activeTeamIdx}
+                    onSelectTeamIdx={setActiveTeamIdx}
+                    onBackToMenu={() => setScreen('MAIN_MENU')}
+                    onTeambuilder={() => openTeambuilder('Boxes')}
+                    onStartGame={handleStartGame}
+                  />
+                )}
+                {screen === 'CPU' && (
+                  <CpuSetup
+                    initialFormat={format}
+                    team={activeTeam}
+                    teams={teams}
+                    activeTeamIdx={activeTeamIdx}
+                    onSelectTeamIdx={setActiveTeamIdx}
+                    onBack={() => setScreen('MAIN_MENU')}
+                    onTeambuilder={() => openTeambuilder('Boxes')}
+                    onStart={(f) => { setFormat(f); handleStartGame(true, 'LOCAL_SOLO'); }}
+                  />
+                )}
+                {screen === 'TEAMBUILDER' && (
+                  <TeambuilderHub
+                    initialTab={tbTab}
+                    activeTeam={activeTeam}
+                    pcBox={pcBox}
+                    teams={teams}
+                    onUpdateTeam={handleUpdateActiveTeam}
+                    onUpdatePcBox={setPcBox}
+                    onUpdateTeams={setTeams}
+                    onUpdatePokemon={handleUpdatePokemonInRoster}
+                    onBackToMenu={() => setScreen('MAIN_MENU')}
+                  />
+                )}
+                {screen === 'PROFILE' && <ProfileScreen />}
+                {screen === 'BATTLE' && (
+                  <BattleScreen
+                    key={battleKey}
+                    format={format}
+                    playerTeam={activeTeam}
+                    isHost={isHost}
+                    roomId={roomId}
+                    onRematch={() => setBattleKey((k) => k + 1)}
+                    onExit={() => setScreen('MAIN_MENU')}
+                  />
+                )}
+              </Suspense>
+            </motion.div>
+          </AnimatePresence>
+        </main>
+        <MusicPopover />
+        <SettingsPanel />
 
-      <AnimatePresence>
-        {showIntro && (
-          <CinematicIntro
-            key={`cinematic-intro-${replayIntroNonce}`}
-            mode={activeIntroMode}
-            reducedMotion={reduceMotion}
-            activeTeam={activeTeam}
-            activeTeamName={teams[activeTeamIdx]?.name || 'Alpha Squad'}
-            trainerName={profile.name}
-            trainerAvatar={profile.avatar}
-            wins={profile.wins}
-            losses={profile.losses}
-            onEnterMenu={handleEnterMenu}
-            onQuickDoubles={handleQuickDoubles}
-          />
-        )}
-      </AnimatePresence>
-    </div>
+        <AnimatePresence>
+          {showIntro && (
+            <CinematicIntro
+              key={`cinematic-intro-${replayIntroNonce}`}
+              mode={activeIntroMode}
+              reducedMotion={reduceMotion}
+              activeTeam={activeTeam}
+              activeTeamName={teams[activeTeamIdx]?.name || 'Alpha Squad'}
+              trainerName={profile.name}
+              trainerAvatar={profile.avatar}
+              wins={profile.wins}
+              losses={profile.losses}
+              onEnterMenu={handleEnterMenu}
+              onQuickDoubles={handleQuickDoubles}
+            />
+          )}
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
   );
 }
 

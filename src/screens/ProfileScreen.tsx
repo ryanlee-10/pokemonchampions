@@ -8,10 +8,12 @@ import { playSfx } from '../audio/sfx';
 import {
   GLIDE_EASE,
   INSTANT_TRANSITION,
+  MICRO_SPRING,
   SNAP_SPRING,
   STAGE_CONTAINER,
   STAGE_ITEM,
 } from '../motion/presets';
+import { AnimatedNumber } from '../motion/useAnimatedNumber';
 
 const AVATARS = ['⚡', '🔥', '💧', '🌿', '👑', '🌙', '❄️', '🐉'];
 
@@ -35,17 +37,17 @@ export const ProfileScreen: React.FC = () => {
     <div className="profile-screen">
       <motion.section
         className="profile-card"
-        initial={reduced ? false : { opacity: 0, y: 14 }}
+        initial={reduced ? false : { opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={reduced ? INSTANT_TRANSITION : { duration: 0.34, ease: GLIDE_EASE }}
+        transition={reduced ? INSTANT_TRANSITION : { duration: 0.28, ease: GLIDE_EASE }}
       >
         <div className="profile-avatar">
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
               key={profile.avatar}
-              initial={reduced ? false : { scale: 0.65, opacity: 0, rotate: -12 }}
+              initial={reduced ? false : { scale: 0.72, opacity: 0, rotate: -10 }}
               animate={{ scale: 1, opacity: 1, rotate: 0 }}
-              exit={reduced ? undefined : { scale: 0.7, opacity: 0, rotate: 12 }}
+              exit={reduced ? undefined : { scale: 0.72, opacity: 0, rotate: 10 }}
               transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
             >
               {profile.avatar}
@@ -55,7 +57,7 @@ export const ProfileScreen: React.FC = () => {
 
         <div className="profile-id">
           <div className="profile-passport-badge">
-            <span>CHAMPS TRAINER PASSPORT · REG M-C</span>
+            <span>Trainer Card · Regulation M-C</span>
           </div>
           <input
             value={profile.name}
@@ -77,9 +79,9 @@ export const ProfileScreen: React.FC = () => {
                     playSfx('select');
                     setAvatar(a);
                   }}
-                  whileHover={reduced ? undefined : { y: -3, scale: 1.12 }}
-                  whileTap={reduced ? undefined : { scale: 0.88 }}
-                  transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
+                  whileHover={reduced ? undefined : { y: -2, scale: 1.08 }}
+                  whileTap={reduced ? undefined : { scale: 0.9 }}
+                  transition={reduced ? INSTANT_TRANSITION : MICRO_SPRING}
                 >
                   {isSelected && (
                     <motion.span
@@ -98,15 +100,15 @@ export const ProfileScreen: React.FC = () => {
         <div className="profile-stats">
           <div className="profile-stat-nums">
             <div className="profile-stat-cell">
-              <b className="tnum stat-wins">{profile.wins}</b>
+              <b className="stat-wins"><AnimatedNumber value={profile.wins} /></b>
               <small>Wins</small>
             </div>
             <div className="profile-stat-cell">
-              <b className="tnum stat-losses">{profile.losses}</b>
+              <b className="stat-losses"><AnimatedNumber value={profile.losses} /></b>
               <small>Losses</small>
             </div>
             <div className="profile-stat-cell">
-              <b className="tnum">{total}</b>
+              <b><AnimatedNumber value={total} /></b>
               <small>Matches</small>
             </div>
           </div>
@@ -119,9 +121,9 @@ export const ProfileScreen: React.FC = () => {
             <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
               <defs>
                 <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#38bdf8" />
-                  <stop offset="55%" stopColor="#818cf8" />
-                  <stop offset="100%" stopColor="#34d399" />
+                  <stop offset="0%" stopColor="#1d6fd6" />
+                  <stop offset="55%" stopColor="#138a5b" />
+                  <stop offset="100%" stopColor="#e03a3e" />
                 </linearGradient>
               </defs>
               <circle
@@ -152,12 +154,12 @@ export const ProfileScreen: React.FC = () => {
                 transition={
                   reduced
                     ? INSTANT_TRANSITION
-                    : { type: 'spring', stiffness: 120, damping: 22, mass: 0.9 }
+                    : { type: 'spring', stiffness: 130, damping: 24, mass: 0.85 }
                 }
               />
             </svg>
             <div className="winrate-ring-label">
-              <strong className="tnum">{rate}%</strong>
+              <strong><AnimatedNumber value={rate} suffix="%" /></strong>
               <small>Win Rate</small>
             </div>
           </div>

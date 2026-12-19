@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ArrowLeft, Info, Flag, Settings, ScrollText, Gauge, Sparkles } from 'lucide-react';
+import { ArrowLeft, Info, Flag, Settings, ScrollText } from 'lucide-react';
 import '../styles/battleview.css';
 import type { ActivePokemonState, BattleAction, BattleFieldConditions, Move } from '../types/pokemon';
 import {
-  computeEffectiveSpeed,
   getMoveRestriction,
   getProtectSuccessRate,
   canTargetDoublesAlly,
@@ -27,33 +26,41 @@ import { makesContact, isSoundMove, isSlicingMove, isPulseMove, isPunchMove } fr
 import { getTypeEffectiveness } from '../data/typeChart';
 import { useAppStore, animSpeedFactor } from '../app/store';
 import { playSfx } from '../audio/sfx';
-import { GLIDE_EASE, INSTANT_TRANSITION, SNAP_SPRING } from '../motion/presets';
+import {
+  GLIDE_EASE,
+  INSTANT_TRANSITION,
+  PUNCH_SPRING,
+  SNAP_SPRING,
+  STAGGER_FAST,
+  STAGGER_ITEM,
+} from '../motion/presets';
+import { AnimatedNumber } from '../motion/useAnimatedNumber';
 
 const ARENA_THEMES: Record<string, { name: string; file: string; glow: string }> = {
-  'Cyber Arena': {
-    name: 'Cyber Arena',
-    file: '/bgs/cyber_arena.jpg',
-    glow: '#00f2fe'
+  'Sunlit Meadow': {
+    name: 'Sunlit Meadow',
+    file: '/bgs/sunlit_meadow.jpg',
+    glow: 'rgba(20, 28, 22, 0.28)'
   },
-  'Volcano Colosseum': {
-    name: 'Volcano Colosseum',
-    file: '/bgs/volcano_colosseum.jpg',
-    glow: '#ff4b2b'
+  'Terracotta Court': {
+    name: 'Terracotta Court',
+    file: '/bgs/terracotta_court.jpg',
+    glow: 'rgba(42, 28, 18, 0.28)'
   },
-  'Aurora Glacier': {
-    name: 'Aurora Glacier',
-    file: '/bgs/aurora_glacier.jpg',
-    glow: '#00e5ff'
+  'Shrine Courtyard': {
+    name: 'Shrine Courtyard',
+    file: '/bgs/shrine_courtyard.jpg',
+    glow: 'rgba(24, 28, 24, 0.26)'
   },
-  'Celestial Temple': {
-    name: 'Celestial Temple',
-    file: '/bgs/celestial_temple.jpg',
-    glow: '#ffd200'
+  'League Stadium': {
+    name: 'League Stadium',
+    file: '/bgs/league_stadium.jpg',
+    glow: 'rgba(18, 30, 22, 0.28)'
   },
-  'Emerald Grove': {
-    name: 'Emerald Grove',
-    file: '/bgs/emerald_grove.jpg',
-    glow: '#00ff88'
+  'Coastal Terrace': {
+    name: 'Coastal Terrace',
+    file: '/bgs/coastal_terrace.jpg',
+    glow: 'rgba(24, 30, 34, 0.26)'
   }
 };
 
@@ -102,7 +109,6 @@ const URGENT_AT = 10;
 
 type Panel = 'MAIN' | 'FIGHT' | 'POKEMON';
 
-const TACTICAL_SPRING = SNAP_SPRING;
 
 const ALLY_HEAL_MOVE_IDS = new Set(['pollen_puff', 'heal_pulse', 'floral_healing', 'life_dew']);
 
@@ -141,7 +147,7 @@ const StatStagePills: React.FC<{ mon: ActivePokemonState; reducedMotion: boolean
             initial={reducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.72 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
-            transition={reducedMotion ? { duration: 0.01 } : SNAP_SPRING}
+            transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
           >
             {v > 0 ? `+${v}` : v} {SHORT_STAT[k] || k}
           </motion.span>
@@ -499,70 +505,6 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
   const mySlots = myActiveIndices.map((idx, i) => ({ idx, i, mon: myTeamState[idx] })).filter((s) => s.mon);
 
   const isDoubles = format === 'Doubles' || mySlots.length > 1 || oppSlots.length > 1;
-  const isTrickRoomActive = (fieldConditions.trickRoom ?? 0) > 0;
-
-  // Live Dynamic Speed-Order Strip entries sorted by effective Speed (inverted under Trick Room)
-  const speedOrderEntries = useMemo(() => {
-    const activeMy = myActiveIndices
-      .map((idx, slotIdx) => ({ side: 'my' as const, slotIdx, mon: myTeamState[idx] }))
-      .filter((e) => e.mon && !e.mon.isFainted && e.mon.currentHp > 0);
-    const activeOpp = oppActiveIndices
-      .map((idx, slotIdx) => ({ side: 'opp' as const, slotIdx, mon: opponentTeamState[idx] }))
-      .filter((e) => e.mon && !e.mon.isFainted && e.mon.currentHp > 0);
-
-    const allActive = [...activeMy, ...activeOpp];
-    const cloudNineActive = allActive.some((e) => e.mon.ability === 'Cloud Nine');
-    const actorId = currentActorPkmn?.instanceId;
-
-    const scored = allActive.map((entry) => {
-      const isTeam1 = entry.side === 'my' ? mySide === 1 : mySide !== 1;
-      const megaAction: BattleAction | undefined =
-        entry.side === 'my' && isMegaChecked && actorId && entry.mon.instanceId === actorId
-          ? {
-              playerId: isHost ? 'host' : 'guest',
-              actorIndex: selectedActorIndex,
-              type: 'MOVE',
-              megaEvolve: true,
-            }
-          : undefined;
-      const speed = computeEffectiveSpeed(
-        entry.mon,
-        fieldConditions,
-        isTeam1,
-        cloudNineActive,
-        megaAction,
-        entry.side === 'my' ? myTeamState : opponentTeamState
-      );
-      const hasTailwind = isTeam1
-        ? Boolean(fieldConditions.tailwindTeam1 && fieldConditions.tailwindTeam1 > 0)
-        : Boolean(fieldConditions.tailwindTeam2 && fieldConditions.tailwindTeam2 > 0);
-      return {
-        ...entry,
-        speed,
-        hasTailwind,
-      };
-    });
-
-    return scored.sort((a, b) => {
-      if (a.speed !== b.speed) {
-        return isTrickRoomActive ? a.speed - b.speed : b.speed - a.speed;
-      }
-      if (a.side !== b.side) return a.side === 'my' ? -1 : 1;
-      return a.slotIdx - b.slotIdx;
-    });
-  }, [
-    myActiveIndices,
-    oppActiveIndices,
-    myTeamState,
-    opponentTeamState,
-    fieldConditions,
-    mySide,
-    isMegaChecked,
-    currentActorPkmn?.instanceId,
-    isHost,
-    selectedActorIndex,
-    isTrickRoomActive,
-  ]);
 
   // Arena coordinates (sprite centres, % of viewport) for each active slot.
   const slotPos = (side: 'my' | 'opp', n: number, count: number) => {
@@ -1304,76 +1246,38 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
         />
       )}
 
-      {/* ---------- Top-Left Controls: Forfeit, Options, Calc, Info, Log ---------- */}
-      <div className="bv-corner">
-        <button className="bv-chip bv-chip-concede" onClick={() => setConcedeOpen(true)} title="Forfeit Battle">
-          <Flag size={14} /> Forfeit
-        </button>
-        <button className="bv-chip" onClick={() => setOptionsOpen(true)} title="Battle Options">
-          <Settings size={14} /> Options
-        </button>
-        <button className="bv-chip" onClick={onShowCalc} title="Damage Calculator">
-          <Info size={14} /> Calc
-        </button>
-        <button className={`bv-chip ${infoOpen ? 'active' : ''}`} onClick={() => setInfoOpen((o) => !o)} title="Field & Stat Inspector (Tab)">
-          <span>Info</span>
-          <kbd className="bv-kbd-hint">Tab</kbd>
-        </button>
-        <button className={`bv-chip ${sidebarOpen ? 'active' : ''}`} onClick={() => setSidebarOpen((o) => !o)} title="Battle Log & Chat (L)">
-          <ScrollText size={14} /> Log
-          <kbd className="bv-kbd-hint">L</kbd>
-        </button>
-      </div>
+      {/* ---------- Top-Left Tactical Stack: Controls, Clock/Field Badges, Speed Strip ---------- */}
+      <div className="bv-top-left-stack">
+        <div className="bv-corner">
+          <button className="bv-chip bv-chip-concede" onClick={() => setConcedeOpen(true)} title="Forfeit Battle">
+            <Flag size={14} /> Forfeit
+          </button>
+          <button className="bv-chip" onClick={() => setOptionsOpen(true)} title="Battle Options">
+            <Settings size={14} /> Options
+          </button>
+          <button className="bv-chip" onClick={onShowCalc} title="Damage Calculator">
+            <Info size={14} /> Calc
+          </button>
+          <button className={`bv-chip ${infoOpen ? 'active' : ''}`} onClick={() => setInfoOpen((o) => !o)} title="Field & Stat Inspector (Tab)">
+            <span>Info</span>
+            <kbd className="bv-kbd-hint">Tab</kbd>
+          </button>
+          <button className={`bv-chip ${sidebarOpen ? 'active' : ''}`} onClick={() => setSidebarOpen((o) => !o)} title="Battle Log & Chat (L)">
+            <ScrollText size={14} /> Log
+            <kbd className="bv-kbd-hint">L</kbd>
+          </button>
+        </div>
 
-      {/* ---------- Top-Center Live Dynamic Speed-Order Strip ---------- */}
-      {speedOrderEntries.length > 0 && (
-        <div className="bv-speed-strip-anchor" aria-label="Live Turn Speed Order">
-          <div className={`bv-speed-strip ${isTrickRoomActive ? 'trick-room' : ''}`}>
-            <span
-              className={`bv-speed-strip-label ${isTrickRoomActive ? 'trick-room' : ''}`}
-              title={isTrickRoomActive ? 'Trick Room Active: Slowest moves first' : 'Effective Speed Order (Fastest to Slowest)'}
-            >
-              {isTrickRoomActive ? <Sparkles size={12} /> : <Gauge size={12} />}
-              <span>{isTrickRoomActive ? 'TRICK ROOM' : 'SPEED'}</span>
-            </span>
-            <div className="bv-speed-strip-items">
-              {speedOrderEntries.map((entry, rankIdx) => (
-                <motion.div
-                  key={entry.mon.instanceId}
-                  layout={!reducedMotion}
-                  transition={reducedMotion ? INSTANT_TRANSITION : TACTICAL_SPRING}
-                  className={`bv-speed-pill ${entry.side === 'my' ? 'my' : 'opp'} ${entry.hasTailwind ? 'tailwind' : ''}`}
-                  title={`${entry.mon.nickname} · Effective Speed ${entry.speed}${entry.hasTailwind ? ' (Tailwind ×2)' : ''}`}
-                >
-                  <span className="bv-speed-rank">{rankIdx + 1}</span>
-                  <img
-                    className="bv-speed-icon"
-                    src={getSpriteUrls(entry.mon.species.id, entry.mon.isMegaEvolved ? entry.mon.nickname : undefined).icon}
-                    alt={entry.mon.nickname}
-                    draggable={false}
-                    onError={(e) => {
-                      const img = e.currentTarget;
-                      const fb = entry.mon.activeSpriteUrl || entry.mon.species.spriteUrl;
-                      if (fb && img.src !== fb) img.src = fb;
-                    }}
-                  />
-                  <span className="bv-speed-val">{entry.speed}</span>
-                </motion.div>
-              ))}
-            </div>
+        <div className="bv-top-center">
+          <div className={`bv-timer ${urgent ? 'urgent-pulse' : ''}`}>
+            <span className="bv-turn-tag">TURN {turn + 1}</span>
+            <span className="bv-timer-sep">·</span>
+            <span>TIME</span>
+            <b>{timeLeft}s</b>
           </div>
+          <FieldBadge field={fieldConditions} />
         </div>
-      )}
 
-      {/* ---------- Top-Left Sub-Row Match Clock & Field Badges ---------- */}
-      <div className="bv-top-center">
-        <div className={`bv-timer ${urgent ? 'urgent-pulse' : ''}`}>
-          <span className="bv-turn-tag">TURN {turn + 1}</span>
-          <span className="bv-timer-sep">·</span>
-          <span>TIME</span>
-          <b>{timeLeft}s</b>
-        </div>
-        <FieldBadge field={fieldConditions} />
       </div>
 
       {/* ---------- Opponent HUD (Top Right) ---------- */}
@@ -1406,7 +1310,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                       <div className="bv-hp-trail" style={{ width: `${pct}%` }} />
                       <div className={`bv-hp-fill ${hpBand(pct)}`} style={{ width: `${pct}%` }} />
                     </div>
-                    <span className="bv-hp-pct">{pct}<small>%</small></span>
+                    <span className="bv-hp-pct"><AnimatedNumber value={pct} /><small>%</small></span>
                   </div>
                   <StatStagePills mon={mon} reducedMotion={reducedMotion} />
                 </div>
@@ -1496,11 +1400,11 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                       <div className="bv-hp-trail" style={{ width: `${pct}%` }} />
                       <div className={`bv-hp-fill ${hpBand(pct)}`} style={{ width: `${pct}%` }} />
                     </div>
-                    <span className="bv-hp-pct">{pct}<small>%</small></span>
+                    <span className="bv-hp-pct"><AnimatedNumber value={pct} /><small>%</small></span>
                   </div>
                   <div className="bv-plate-bottom-row">
                     <StatStagePills mon={mon} reducedMotion={reducedMotion} />
-                    <div className="bv-hp-num"><b>{mon.currentHp}</b><span> / {mon.maxStats.hp}</span></div>
+                    <div className="bv-hp-num"><b><AnimatedNumber value={mon.currentHp} /></b><span> / {mon.maxStats.hp}</span></div>
                   </div>
                 </div>
               </div>
@@ -1577,10 +1481,10 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
               <motion.div
                 key="panel-main"
                 className="bv-main-panel"
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.985 }}
-                transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 16 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: -12 }}
+                transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.18, ease: GLIDE_EASE }}
               >
                 <div className="bv-cmd-top-row">
                   {actorMegaForm && (
@@ -1592,7 +1496,13 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                     >
                       <span className="bv-mega-orb" aria-hidden>
                         <span className="bv-mega-orb-ring" />
-                        <span className="bv-mega-icon">🧬</span>
+                        <motion.span
+                          className="bv-mega-icon"
+                          animate={isMegaChecked && !reducedMotion ? { scale: 1.18 } : { scale: 1 }}
+                          transition={reducedMotion ? INSTANT_TRANSITION : PUNCH_SPRING}
+                        >
+                          🧬
+                        </motion.span>
                       </span>
                       <span>{isMegaChecked ? `Mega Ready (${actorMegaForm.megaName})` : 'Mega Evolve'}</span>
                       <kbd className="bv-kbd-hint">M</kbd>
@@ -1651,10 +1561,10 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
               <motion.div
                 key="panel-fight"
                 className="bv-moves-panel"
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.985 }}
-                transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 16 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: -12 }}
+                transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.18, ease: GLIDE_EASE }}
               >
                 {/* Hover / Focus Tactical Move Tooltip */}
                 <div className="bv-move-tooltip-anchor" aria-live="polite">
@@ -1667,7 +1577,7 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                         animate={{ opacity: 1, y: 0 }}
                         exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
                         transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.14, ease: GLIDE_EASE }}
-                        style={{ ['--tc' as string]: TYPE_COLORS[tooltipMove.type] || '#818cf8' }}
+                        style={{ ['--tc' as string]: TYPE_COLORS[tooltipMove.type] || '#38bdf8' }}
                       >
                         <div className="bv-tooltip-top">
                           <div className="bv-tooltip-title-row">
@@ -1722,7 +1632,13 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                       >
                         <span className="bv-mega-orb" aria-hidden>
                           <span className="bv-mega-orb-ring" />
-                          <span className="bv-mega-icon">🧬</span>
+                          <motion.span
+                            className="bv-mega-icon"
+                            animate={isMegaChecked && !reducedMotion ? { scale: 1.18 } : { scale: 1 }}
+                            transition={reducedMotion ? INSTANT_TRANSITION : PUNCH_SPRING}
+                          >
+                            🧬
+                          </motion.span>
                         </span>
                         <span>{isMegaChecked ? 'Mega ON' : 'Mega'}</span>
                         <kbd className="bv-kbd-hint">M</kbd>
@@ -1734,7 +1650,12 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                     </button>
                   </div>
                 </div>
-                <div className="bv-moves-grid">
+                <motion.div
+                  className="bv-moves-grid"
+                  variants={reducedMotion ? undefined : STAGGER_FAST}
+                  initial={reducedMotion ? false : 'hidden'}
+                  animate="show"
+                >
                   {uniqueMoves.map(({ move, currentPp }, mIdx) => {
                     const ppPct = Math.round((currentPp / move.maxPp) * 100);
                     const catIcon = move.category === 'Physical' ? 'PHYS' : move.category === 'Special' ? 'SPEC' : 'STAT';
@@ -1749,8 +1670,9 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                       : null;
 
                     return (
-                      <div
+                      <motion.div
                         key={move.id}
+                        variants={reducedMotion ? undefined : STAGGER_ITEM}
                         className="bv-move-card-wrap"
                         onMouseEnter={() => setHoveredMoveId(move.id)}
                         onMouseLeave={() => setHoveredMoveId((prev) => (prev === move.id ? null : prev))}
@@ -1801,10 +1723,10 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
                             <div className="bv-move-pp-fill" style={{ width: `${ppPct}%` }} />
                           </div>
                         </button>
-                      </div>
+                      </motion.div>
                     );
                   })}
-                </div>
+                </motion.div>
               </motion.div>
               );
             })()}
@@ -1851,10 +1773,10 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
             <motion.div
               key="bv-targets-panel"
               className="bv-targets"
-              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.985 }}
-              transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 16 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 12 }}
+              transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.18, ease: GLIDE_EASE }}
             >
               <div className="bv-targets-header">
                 <span className="bv-targets-title">Target: {targetModalMove.name}</span>

@@ -1,29 +1,58 @@
-/* ===== Champions Broadcast Glass — Unified Design & Motion Tokens ===== */
+/* ===== Pokémon League Daylight — Unified Design & Motion Tokens ===== */
 :root {
-  /* Layered broadcast dark glass surfaces */
-  --surface-0: #07070f;
-  --surface-1: rgba(16, 19, 38, 0.78);
-  --surface-2: rgba(24, 29, 56, 0.9);
-  --surface-glass-blur: 18px;
+  /* Warm chalk & matte studio elevation layers */
+  --surface-0: #f3f1ec;
+  --surface-1: #ffffff;
+  --surface-2: #eae7df;
+  --surface-3: #e0dcd1;
+  --surface-glass: rgba(255, 255, 255, 0.90);
+  --surface-glass-strong: rgba(255, 255, 255, 0.96);
+  --surface-glass-blur: 14px;
 
-  /* Hairline & luminous accent borders */
-  --border-hairline: rgba(255, 255, 255, 0.09);
-  --border-glow: rgba(56, 189, 248, 0.42);
+  /* Crisp structural hairlines & tactile top highlight */
+  --border-hairline: rgba(20, 23, 31, 0.08);
+  --border-default: rgba(20, 23, 31, 0.14);
+  --border-strong: rgba(20, 23, 31, 0.24);
+  --border-glow: rgba(224, 58, 62, 0.34);
+  --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 
-  /* Consistent radius scale */
+  /* Ink hierarchy */
+  --ink-primary: #14171f;
+  --ink-secondary: #4c5566;
+  --ink-muted: #727c8f;
+
+  /* League accents (calibrated for crisp daylight legibility) */
+  --accent-signal: #e03a3e;
+  --accent-blue: #1d6fd6;
+  --accent-gold: #b87a08;
+  --accent-emerald: #138a5b;
+  --accent-rose: #d92d4b;
+  --accent-amber: #c26a0a;
+  --type-accent: var(--accent-signal);
+
+  /* Typography */
+  --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Radius scale */
+  --radius-xs: 6px;
   --radius-sm: 10px;
-  --radius-md: 16px;
-  --radius-lg: 22px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
 
   /* Motion easing curves */
   --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-snap: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ease-punch: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-snap: cubic-bezier(0.25, 1, 0.5, 1);
 
-  /* Shared glass shadows */
-  --shadow-glass: 0 18px 42px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --shadow-float: 0 26px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  /* Calibrated physical daylight shadows */
+  --shadow-card: 0 2px 6px rgba(20, 23, 31, 0.05), 0 10px 24px rgba(20, 23, 31, 0.04), var(--specular-top);
+  --shadow-glass: 0 6px 20px rgba(20, 23, 31, 0.08), var(--specular-top);
+  --shadow-float: 0 18px 46px rgba(20, 23, 31, 0.16), 0 2px 8px rgba(20, 23, 31, 0.06);
 }
 
 .tnum {
   font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
 }

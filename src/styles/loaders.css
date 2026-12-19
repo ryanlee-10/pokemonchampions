@@ -1,0 +1,273 @@
+/* ==========================================================================
+   Pokémon League Daylight — Clean Aperture Loaders & Phase Wipes
+   ========================================================================== */
+
+.bl-root {
+  --bl-accent: var(--accent-signal, #e03a3e);
+  position: relative;
+  font-family: var(--font-display, 'Outfit', system-ui, sans-serif);
+  color: var(--ink-primary, #14171f);
+  user-select: none;
+}
+
+/* ---------- Fullscreen Variant ---------- */
+.bl-root.bl-fullscreen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 60vh;
+  padding: 32px 24px;
+  gap: 20px;
+  background: var(--surface-0, #f3f1ec);
+  overflow: hidden;
+}
+
+.bl-stage-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 28px 36px;
+  border-radius: var(--radius-lg, 18px);
+  background: var(--surface-1, #ffffff);
+  border: 1px solid var(--border-default, rgba(20, 23, 31, 0.14));
+  box-shadow: var(--shadow-card);
+  min-width: min(320px, 90vw);
+}
+
+/* ---------- Geometric Poké-Aperture SVG ---------- */
+.bl-emblem {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.bl-emblem-sm {
+  width: 32px;
+  height: 32px;
+}
+
+.bl-emblem-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.bl-ring-cw {
+  transform-origin: 50px 50px;
+  animation: bl-spin-cw 8s linear infinite;
+}
+
+.bl-ring-ccw {
+  transform-origin: 50px 50px;
+  animation: bl-spin-ccw 4.8s linear infinite;
+}
+
+.bl-core-reticle {
+  transform-origin: 50px 50px;
+  animation: bl-core-pulse 1.8s var(--ease-glide, ease-in-out) infinite;
+}
+
+@keyframes bl-spin-cw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes bl-spin-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes bl-core-pulse {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+/* ---------- Typography & Sweep Bar ---------- */
+.bl-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.bl-label {
+  font-family: var(--font-display, 'Outfit', system-ui, sans-serif);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-primary, #14171f);
+}
+
+.bl-sublabel {
+  font-family: var(--font-display, 'Outfit', system-ui, sans-serif);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary, #4c5566);
+}
+
+.bl-sweep-track {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--surface-2, #eae7df);
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.bl-sweep-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  border-radius: 999px;
+  background: var(--bl-accent);
+  animation: bl-sweep 1.25s var(--ease-glide, ease-in-out) infinite;
+}
+
+@keyframes bl-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+
+/* ---------- Inline Variant (Lobby P2P Handshake) ---------- */
+.bl-root.bl-inline {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md, 14px);
+  background: var(--surface-2, #eae7df);
+  border: 1px solid var(--border-default, rgba(20, 23, 31, 0.14));
+  overflow: hidden;
+}
+
+.bl-inline .bl-meta {
+  align-items: flex-start;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.bl-inline .bl-label {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.bl-inline .bl-sublabel {
+  font-size: 11.5px;
+  color: var(--ink-secondary, #4c5566);
+}
+
+.bl-signal-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.bl-signal-bars i {
+  display: block;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--bl-accent);
+  transform-origin: bottom center;
+  animation: bl-bar-pulse 1s ease-in-out infinite;
+}
+
+.bl-signal-bars i:nth-child(1) { height: 6px; animation-delay: 0s; }
+.bl-signal-bars i:nth-child(2) { height: 10px; animation-delay: 0.15s; }
+.bl-signal-bars i:nth-child(3) { height: 14px; animation-delay: 0.3s; }
+.bl-signal-bars i:nth-child(4) { height: 18px; animation-delay: 0.45s; }
+
+@keyframes bl-bar-pulse {
+  0%, 100% { opacity: 0.25; transform: scaleY(0.65); }
+  50% { opacity: 1; transform: scaleY(1); }
+}
+
+/* ---------- Banner Variant ---------- */
+.bl-root.bl-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 11px 18px;
+  border-radius: var(--radius-md, 14px);
+  background: var(--surface-1, #ffffff);
+  border: 1px solid var(--border-default, rgba(20, 23, 31, 0.14));
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.bl-banner .bl-meta {
+  align-items: flex-start;
+  text-align: left;
+  width: auto;
+  gap: 2px;
+}
+
+.bl-banner .bl-label {
+  font-size: 12px;
+  color: var(--bl-accent);
+}
+
+.bl-banner .bl-sublabel {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+/* ---------- Phase Wipe Curtain ---------- */
+.bl-phase-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.bl-wipe-line {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 250;
+  pointer-events: none;
+  background: var(--accent-signal, #e03a3e);
+}
+
+/* ---------- Reduced Motion ---------- */
+html.reduce-motion .bl-ring-cw,
+html.reduce-motion .bl-ring-ccw,
+html.reduce-motion .bl-core-reticle,
+html.reduce-motion .bl-sweep-bar,
+html.reduce-motion .bl-signal-bars i {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bl-ring-cw,
+  .bl-ring-ccw,
+  .bl-core-reticle,
+  .bl-sweep-bar,
+  .bl-signal-bars i {
+    animation: none !important;
+  }
+}

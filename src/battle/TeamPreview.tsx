@@ -8,14 +8,11 @@ import { MOVES_DATABASE } from '../data/moves';
 import { TypeBadge } from '../intro/TypeRing';
 import { TYPE_COLORS } from '../data/typeColors';
 import { useAppStore } from '../app/store';
+import { GLIDE_EASE, INSTANT_TRANSITION, PUNCH_SPRING, SNAP_SPRING } from '../motion/presets';
+import { BroadcastLoader } from '../components/BroadcastLoader';
 import { getSpriteUrls } from './types';
 import '../styles/battleview.css';
 import './TeamPreview.css';
-
-const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
-const POP_SPRING = { type: 'spring' as const, stiffness: 500, damping: 30, mass: 0.75 };
-const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const INSTANT_TRANSITION = { duration: 0.01 };
 
 interface TeamPreviewProps {
   format: BattleFormat;
@@ -140,14 +137,16 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
         <AnimatePresence>
           {isWaitingForOpponentTeam && (
             <motion.div
-              className="tp-waiting-banner"
               initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
               transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.2, ease: GLIDE_EASE }}
             >
-              <span className="tp-spinner" />
-              <span>Team locked in! Waiting for opponent to choose their Pokémon…</span>
+              <BroadcastLoader
+                variant="banner"
+                label="TEAM LOCKED IN"
+                sublabel="Waiting for opponent to lock their roster…"
+              />
             </motion.div>
           )}
         </AnimatePresence>
@@ -201,7 +200,7 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
                         initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82, y: 8 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82, y: -6 }}
-                        transition={reducedMotion ? INSTANT_TRANSITION : POP_SPRING}
+                        transition={reducedMotion ? INSTANT_TRANSITION : PUNCH_SPRING}
                       >
                         <div className="tp-dock-sprite-wrap">
                           <img
@@ -260,7 +259,7 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
             const slotMeta = isPicked ? getSlotLabel(format, pickIndex) : null;
             const isLead = slotMeta?.isLead ?? false;
             const primaryType = spec?.types[0] || 'Normal';
-            const typeColor = TYPE_COLORS[primaryType] || '#6366f1';
+            const typeColor = TYPE_COLORS[primaryType] || '#38bdf8';
             const cleanItem = getCleanItemName(pkmn.item);
 
             return (
@@ -308,7 +307,7 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
                       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: -4 }}
                       animate={{ opacity: 1, scale: 1, y: 0 }}
                       exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: -4 }}
-                      transition={reducedMotion ? INSTANT_TRANSITION : POP_SPRING}
+                      transition={reducedMotion ? INSTANT_TRANSITION : PUNCH_SPRING}
                     >
                       <Check size={12} strokeWidth={3} />
                       <span>{slotMeta.label}</span>

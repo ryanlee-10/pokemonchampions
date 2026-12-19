@@ -1,8 +1,9 @@
 import React from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { Shield, Calculator, Sparkles, Wrench, Play, ChevronRight, Dumbbell } from 'lucide-react';
+import { Calculator, Wrench, Play, ChevronRight, Dumbbell } from 'lucide-react';
 import type { CustomPokemon } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
+import { HELD_ITEMS } from '../data/items';
 import { TYPE_COLORS } from '../data/typeColors';
 import { getSpriteUrls } from '../battle/types';
 import { MultiplayerIcon, CpuBattleIcon, TeambuilderIcon } from '../app/icons';
@@ -10,9 +11,8 @@ import { useAppStore } from '../app/store';
 import { playSfx } from '../audio/sfx';
 import {
   GLIDE_EASE,
-  GLIDE_TRANSITION,
   INSTANT_TRANSITION,
-  SNAP_SPRING,
+  MICRO_SPRING,
   STAGE_CONTAINER,
   STAGE_ITEM,
 } from '../motion/presets';
@@ -30,88 +30,76 @@ interface Props {
 }
 
 const headerVariants = {
-  hidden: { opacity: 0, y: -12 },
+  hidden: { opacity: 0, y: -8 },
   show: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.34, ease: GLIDE_EASE },
+    transition: { duration: 0.26, ease: GLIDE_EASE },
   },
 };
 
-const dockVariants = {
-  hidden: { opacity: 0, y: 16 },
+const stageVariants = {
+  hidden: { opacity: 0, y: 10 },
   show: {
     opacity: 1,
     y: 0,
-    transition: { ...GLIDE_TRANSITION, delay: 0.12 },
+    transition: { duration: 0.3, delay: 0.05, ease: GLIDE_EASE },
   },
 };
 
-interface TileProps {
+interface ModeRowProps {
   id: string;
-  cls: string;
   title: string;
   sub: string;
-  tag: string;
-  mascot: string;
+  meta?: string;
   icon: React.ReactNode;
   reduced: boolean;
   onClick: () => void;
 }
 
-const MenuTile: React.FC<TileProps> = ({ id, cls, title, sub, tag, mascot, icon, reduced, onClick }) => {
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (reduced) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
-  };
-
+const MenuRow: React.FC<ModeRowProps> = ({ id, title, sub, meta, icon, reduced, onClick }) => {
   const handleActivate = () => {
     playSfx('select');
     onClick();
   };
 
   return (
-    <motion.div
+    <motion.button
+      type="button"
       variants={reduced ? undefined : STAGE_ITEM}
       id={id}
-      role="button"
-      tabIndex={0}
-      className={`menu-tile ${cls}`}
+      className="menu-row"
       onClick={handleActivate}
-      onPointerMove={handlePointerMove}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          handleActivate();
-        }
-      }}
-      whileHover={reduced ? undefined : { y: -6, scale: 1.008 }}
-      whileTap={reduced ? undefined : { scale: 0.985, y: -2 }}
-      transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
+      whileHover={reduced ? undefined : { x: 4 }}
+      whileTap={reduced ? undefined : { scale: 0.99 }}
+      transition={reduced ? INSTANT_TRANSITION : MICRO_SPRING}
     >
-      <div className="tile-spotlight" aria-hidden="true" />
-      <div className="tile-glow" aria-hidden="true" />
-      <div className="tile-top">
-        <div className="tile-icon">{icon}</div>
-        <span className="tile-tag">{tag}</span>
-      </div>
-      <img
-        className="tile-mascot"
-        src={`https://play.pokemonshowdown.com/sprites/ani/${mascot}.gif`}
-        alt=""
-        draggable={false}
-      />
-      <div className="tile-text">
-        <h2>{title}</h2>
-        <p>{sub}</p>
-      </div>
-      <span className="tile-go" aria-hidden="true">
-        <ChevronRight size={20} strokeWidth={2.5} />
+      <span className="menu-row-icon" aria-hidden="true">{icon}</span>
+      <span className="menu-row-body">
+        <span className="menu-row-top">
+          <strong>{title}</strong>
+          {meta && <span className="menu-row-meta">{meta}</span>}
+        </span>
+        <small>{sub}</small>
       </span>
-    </motion.div>
+      <ChevronRight className="menu-row-arrow" size={18} strokeWidth={2.4} aria-hidden="true" />
+    </motion.button>
   );
+};
+
+const PokeballMark: React.FC = () => (
+  <svg className="menu-brand-mark" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+    <circle cx="18" cy="18" r="16" fill="#ffffff" stroke="#14171f" strokeWidth="2.5" />
+    <path d="M2 18a16 16 0 0 1 32 0H2Z" fill="#e03a3e" stroke="#14171f" strokeWidth="2.5" strokeLinejoin="round" />
+    <line x1="2" y1="18" x2="34" y2="18" stroke="#14171f" strokeWidth="2.5" />
+    <circle cx="18" cy="18" r="5" fill="#ffffff" stroke="#14171f" strokeWidth="2.5" />
+    <circle cx="18" cy="18" r="1.8" fill="#14171f" />
+  </svg>
+);
+
+const getItemLabel = (itemId?: string) => {
+  if (!itemId || itemId === 'none') return 'No item';
+  return HELD_ITEMS.find((it) => it.id === itemId)?.name || itemId.replace(/_/g, ' ');
 };
 
 export const MainMenu: React.FC<Props> = ({
@@ -129,11 +117,6 @@ export const MainMenu: React.FC<Props> = ({
   const storeReduced = useAppStore((s) => s.settings.reducedMotion);
   const reduced = Boolean(osReduced || storeReduced);
 
-  const aceSpecies = activeTeam[0]
-    ? POKEMON_ROSTER.find((s) => s.id === activeTeam[0].speciesId)
-    : undefined;
-  const aceGlowColor = TYPE_COLORS[aceSpecies?.types[0] || ''] || '#38bdf8';
-
   const handleSlotClick = () => {
     playSfx('select');
     if (onTraining) {
@@ -145,165 +128,195 @@ export const MainMenu: React.FC<Props> = ({
 
   return (
     <motion.div
-      className="menu-screen"
-      style={{ ['--ace-glow' as string]: aceGlowColor }}
+      className="menu-hub"
       variants={reduced ? undefined : STAGE_CONTAINER}
       initial={reduced ? false : 'hidden'}
       animate="show"
     >
-      <div className="menu-ambient-glow" aria-hidden="true" />
-
-      <motion.header variants={reduced ? undefined : headerVariants} className="menu-header-modern">
-        <div className="menu-season-pill">
-          <Shield size={13} />
-          <span>CHAMPIONS STADIUM · REGULATION SET M-C</span>
-        </div>
-        <h1>POKÉMON ZENITH</h1>
-        <p className="menu-tagline">Competitive VGC &amp; Singles Battle Client · Level 50 Standardized</p>
-      </motion.header>
-
-      <motion.div variants={reduced ? undefined : STAGE_CONTAINER} className="menu-bento-grid">
-        <MenuTile
-          id="tile-cpu"
-          cls="t-cpu"
-          tag="Solo Arena"
-          mascot="garchomp"
-          title="CPU Battle"
-          sub="Singles or Doubles VGC practice against AI squads"
-          icon={<CpuBattleIcon size={28} />}
-          reduced={reduced}
-          onClick={onCpu}
-        />
-        <MenuTile
-          id="tile-multiplayer"
-          cls="t-mp"
-          tag="Peer-to-Peer"
-          mascot="lucario"
-          title="Online Lobby"
-          sub="Host or join a live room code to battle a friend"
-          icon={<MultiplayerIcon size={28} />}
-          reduced={reduced}
-          onClick={onMultiplayer}
-        />
-        <MenuTile
-          id="tile-teambuilder"
-          cls="t-tb"
-          tag={`${teamCount} Squad${teamCount === 1 ? '' : 's'}`}
-          mascot="gardevoir"
-          title="Squad & Boxes"
-          sub="Build Regulation M-C teams, import Showdown pastes & equip items"
-          icon={<TeambuilderIcon size={28} />}
-          reduced={reduced}
-          onClick={onTeambuilder}
-        />
-        <MenuTile
-          id="tile-damage-calc"
-          cls="t-calc"
-          tag="66 SP / Lv.50"
-          mascot="metagross"
-          title="Damage & SP Lab"
-          sub="Live 16-roll damage calculator, KO verdicts & stat training"
-          icon={<Calculator size={26} />}
-          reduced={reduced}
-          onClick={onDamageCalc}
-        />
-      </motion.div>
-
-      {/* Active Squad Dock */}
-      <motion.footer variants={reduced ? undefined : dockVariants} className="menu-squad-dock">
-        <div className="squad-dock-left">
-          <div className="squad-dock-meta">
-            <span className="squad-dock-label">ACTIVE SQUAD</span>
-            <strong>{activeTeamName}</strong>
+      {/* Left Column: Clean Nintendo League Navigation */}
+      <div className="menu-nav-col">
+        <motion.header variants={reduced ? undefined : headerVariants} className="menu-masthead">
+          <div className="menu-brand-row">
+            <PokeballMark />
+            <div className="menu-brand-text">
+              <h1>Pokémon Zenith</h1>
+              <p className="menu-tagline">Regulation M-C · Lv. 50 Doubles &amp; Singles</p>
+            </div>
           </div>
-          <div className="squad-dock-mons">
-            {Array.from({ length: 6 }).map((_, i) => {
-              const mon = activeTeam[i];
-              if (!mon) {
-                return <div key={`empty-${i}`} className="squad-dock-slot empty" aria-hidden="true" />;
-              }
-              const spec = POKEMON_ROSTER.find((s) => s.id === mon.speciesId);
-              const tColor = TYPE_COLORS[spec?.types[0] || 'Normal'] || '#6366f1';
-              const displayName = mon.nickname || spec?.name || mon.speciesId;
+        </motion.header>
+
+        {onQuickBattle && (
+          <motion.button
+            type="button"
+            id="btn-quick-doubles"
+            variants={reduced ? undefined : STAGE_ITEM}
+            className="menu-primary-cta"
+            onClick={() => {
+              playSfx('select');
+              onQuickBattle();
+            }}
+            whileHover={reduced ? undefined : { y: -2 }}
+            whileTap={reduced ? undefined : { scale: 0.985, y: 0 }}
+            transition={reduced ? INSTANT_TRANSITION : MICRO_SPRING}
+          >
+            <span className="menu-cta-left">
+              <span className="menu-cta-play" aria-hidden="true">
+                <Play size={18} fill="currentColor" />
+              </span>
+              <span className="menu-cta-text">
+                <strong>Quick Doubles</strong>
+                <small>Jump straight in with {activeTeamName}</small>
+              </span>
+            </span>
+            <ChevronRight size={20} strokeWidth={2.5} aria-hidden="true" />
+          </motion.button>
+        )}
+
+        <motion.nav
+          variants={reduced ? undefined : STAGE_CONTAINER}
+          className="menu-mode-list"
+          aria-label="Game modes"
+        >
+          <MenuRow
+            id="tile-cpu"
+            title="CPU Battle"
+            sub="Practice Singles or Doubles against AI teams"
+            icon={<CpuBattleIcon size={22} />}
+            reduced={reduced}
+            onClick={onCpu}
+          />
+          <MenuRow
+            id="tile-multiplayer"
+            title="Online Lobby"
+            sub="Host or join a room code to play a friend"
+            icon={<MultiplayerIcon size={22} />}
+            reduced={reduced}
+            onClick={onMultiplayer}
+          />
+          <MenuRow
+            id="tile-teambuilder"
+            title="Boxes & Teams"
+            sub="Build squads, manage items, and import Showdown pastes"
+            meta={`${teamCount} squad${teamCount === 1 ? '' : 's'}`}
+            icon={<TeambuilderIcon size={22} />}
+            reduced={reduced}
+            onClick={onTeambuilder}
+          />
+          <MenuRow
+            id="tile-damage-calc"
+            title="Damage & SP Lab"
+            sub="Check 16-roll damage calcs, KO ranges, and stat spreads"
+            icon={<Calculator size={20} />}
+            reduced={reduced}
+            onClick={onDamageCalc}
+          />
+        </motion.nav>
+      </div>
+
+      {/* Right Column: Active Squad Studio Showcase */}
+      <motion.section
+        variants={reduced ? undefined : stageVariants}
+        className="menu-squad-stage"
+        aria-label={`Active squad ${activeTeamName}`}
+      >
+        <div className="squad-stage-head">
+          <div className="squad-stage-title">
+            <span className="squad-stage-eyebrow">Active Squad</span>
+            <h2>{activeTeamName}</h2>
+          </div>
+          <div className="squad-stage-actions">
+            {onTraining && (
+              <button
+                type="button"
+                className="btn-secondary menu-stage-btn"
+                onClick={() => {
+                  playSfx('select');
+                  onTraining();
+                }}
+              >
+                <Dumbbell size={14} /> Train SP
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-secondary menu-stage-btn"
+              onClick={() => {
+                playSfx('select');
+                onTeambuilder();
+              }}
+            >
+              <Wrench size={14} /> Edit Squad
+            </button>
+          </div>
+        </div>
+
+        <div className="squad-showcase-grid">
+          {Array.from({ length: 6 }).map((_, i) => {
+            const mon = activeTeam[i];
+            if (!mon) {
               return (
-                <motion.button
-                  key={mon.id}
+                <button
+                  key={`empty-${i}`}
                   type="button"
-                  className="squad-dock-slot interactive"
-                  title={`${displayName} (${mon.ability}) — Click to Train SP`}
-                  aria-label={`Train ${displayName}`}
-                  style={{ ['--tc' as string]: tColor }}
-                  onClick={handleSlotClick}
-                  whileHover={reduced ? undefined : { y: -5, scale: 1.1 }}
-                  whileTap={reduced ? undefined : { scale: 0.94 }}
-                  transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
+                  className="squad-card empty"
+                  onClick={() => {
+                    playSfx('select');
+                    onTeambuilder();
+                  }}
                 >
+                  <span>Empty Slot</span>
+                  <small>Add Pokémon</small>
+                </button>
+              );
+            }
+            const spec = POKEMON_ROSTER.find((s) => s.id === mon.speciesId);
+            const displayName = mon.nickname || spec?.name || mon.speciesId;
+            const spriteUrls = getSpriteUrls(mon.speciesId);
+            const itemLabel = getItemLabel(mon.item);
+
+            return (
+              <motion.button
+                key={mon.id}
+                type="button"
+                className="squad-card"
+                title={`${displayName} — Click to train SP`}
+                onClick={handleSlotClick}
+                whileHover={reduced ? undefined : { y: -3 }}
+                whileTap={reduced ? undefined : { scale: 0.98 }}
+                transition={reduced ? INSTANT_TRANSITION : MICRO_SPRING}
+              >
+                <div className="squad-card-sprite-well">
                   <img
-                    src={getSpriteUrls(mon.speciesId).icon}
+                    src={spriteUrls.front}
                     alt={displayName}
                     draggable={false}
                     onError={(e) => {
-                      if (spec?.spriteUrl) (e.currentTarget as HTMLImageElement).src = spec.spriteUrl;
+                      const img = e.currentTarget;
+                      const fallback = spec?.spriteUrl || spriteUrls.icon;
+                      if (fallback && img.src !== fallback) img.src = fallback;
                     }}
                   />
-                  <span className="squad-slot-tip" aria-hidden="true">
-                    <strong>{displayName}</strong>
-                    <small>{mon.ability} · Train SP →</small>
-                  </span>
-                </motion.button>
-              );
-            })}
-          </div>
+                </div>
+                <div className="squad-card-info">
+                  <strong>{displayName}</strong>
+                  <div className="squad-card-types">
+                    {(spec?.types || []).map((t) => (
+                      <span
+                        key={t}
+                        className="squad-type-pill"
+                        style={{ backgroundColor: TYPE_COLORS[t] || '#727c8f' }}
+                      >
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                  <small className="squad-card-item">{itemLabel}</small>
+                </div>
+              </motion.button>
+            );
+          })}
         </div>
-
-        <div className="squad-dock-actions">
-          {onTraining && (
-            <motion.button
-              type="button"
-              className="squad-dock-btn ghost"
-              onClick={() => {
-                playSfx('select');
-                onTraining();
-              }}
-              whileHover={reduced ? undefined : { y: -2 }}
-              whileTap={reduced ? undefined : { scale: 0.96, y: 0 }}
-              transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
-            >
-              <Dumbbell size={14} /> Train SP
-            </motion.button>
-          )}
-          <motion.button
-            type="button"
-            className="squad-dock-btn ghost"
-            onClick={() => {
-              playSfx('select');
-              onTeambuilder();
-            }}
-            whileHover={reduced ? undefined : { y: -2 }}
-            whileTap={reduced ? undefined : { scale: 0.96, y: 0 }}
-            transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
-          >
-            <Wrench size={14} /> Edit Squad
-          </motion.button>
-          {onQuickBattle && (
-            <motion.button
-              type="button"
-              className="squad-dock-btn primary"
-              onClick={() => {
-                playSfx('select');
-                onQuickBattle();
-              }}
-              whileHover={reduced ? undefined : { y: -2, scale: 1.02 }}
-              whileTap={reduced ? undefined : { scale: 0.96, y: 0 }}
-              transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
-            >
-              <Play size={14} fill="currentColor" />
-              <span>Quick Doubles</span>
-              <Sparkles size={13} />
-            </motion.button>
-          )}
-        </div>
-      </motion.footer>
+      </motion.section>
     </motion.div>
   );
 };

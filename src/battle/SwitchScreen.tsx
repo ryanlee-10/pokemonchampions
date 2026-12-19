@@ -9,9 +9,13 @@ import { TypeBadge } from '../intro/TypeRing';
 import { TYPE_COLORS } from '../data/typeColors';
 import { getSpriteUrls } from './types';
 import { useAppStore } from '../app/store';
-
-const GLIDE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const SNAP_SPRING = { type: 'spring' as const, stiffness: 460, damping: 34, mass: 0.8 };
+import {
+  GLIDE_EASE,
+  INSTANT_TRANSITION,
+  SNAP_SPRING,
+  STAGGER_FAST,
+  STAGGER_ITEM,
+} from '../motion/presets';
 
 interface Props {
   myTeamState: ActivePokemonState[];
@@ -48,10 +52,10 @@ const ItemIcon: React.FC<{ mon: ActivePokemonState; className?: string }> = ({ m
     <img className={`${className ?? ''} ${mon.itemConsumed ? 'used' : ''}`} src={itemIconUrl(mon.item)} alt={itemName(mon.item)} title={itemName(mon.item)} onError={hide} />
   ) : null;
 
-/** Two stacked open chevrons (triangle with no base): up = red (boost), down = blue (hindrance). */
+/** Two stacked open chevrons (triangle with no base): up = coral/orange (boost), down = blue (hindrance). */
 const Chevrons: React.FC<{ dir: 'up' | 'down' }> = ({ dir }) => {
   const up = dir === 'up';
-  const color = up ? '#ff4b4b' : '#4b8dff';
+  const color = up ? '#fb923c' : '#38bdf8';
   const d = up ? ['M2 8 L8 2 L14 8', 'M2 14 L8 8 L14 14'] : ['M2 2 L8 8 L14 2', 'M2 8 L8 14 L14 8'];
   return (
     <svg className="ss-chev" viewBox="0 0 16 16" width="20" height="20" aria-label={up ? 'Boosted by nature' : 'Lowered by nature'}>
@@ -95,41 +99,21 @@ export const SwitchScreen: React.FC<Props> = ({
   const nature = NATURES.find((n) => n.name === mon?.originalNature);
   const types = mon ? (mon.activeTypes ?? mon.species.types) : [];
 
-  const listVariants = {
-    hidden: {},
-    show: {
-      transition: {
-        staggerChildren: reducedMotion ? 0 : 0.045,
-        delayChildren: reducedMotion ? 0 : 0.04,
-      },
-    },
-  };
-
-  const rowVariants = {
-    hidden: reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 },
-    show: {
-      opacity: 1,
-      y: 0,
-      transition: { duration: reducedMotion ? 0.01 : 0.22, ease: GLIDE_EASE },
-    },
-  };
-
   return (
     <motion.div
       className="ss-root"
-      style={{ animation: 'none' }}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: reducedMotion ? 0.01 : 0.2, ease: GLIDE_EASE }}
+      transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.18, ease: GLIDE_EASE }}
     >
       <div className="ss-bg" />
 
       {/* ------- Left: your party ------- */}
       <motion.div
         className="ss-party"
-        variants={listVariants}
-        initial="hidden"
+        variants={reducedMotion ? undefined : STAGGER_FAST}
+        initial={reducedMotion ? false : 'hidden'}
         animate="show"
       >
         {myTeamState.map((p, i) => {
@@ -139,16 +123,15 @@ export const SwitchScreen: React.FC<Props> = ({
           return (
             <motion.div
               key={p.instanceId}
-              variants={rowVariants}
+              className="ss-row-wrap"
+              variants={reducedMotion ? undefined : STAGGER_ITEM}
               whileHover={reducedMotion ? undefined : { x: 4 }}
               whileTap={reducedMotion ? undefined : { scale: 0.985 }}
-              transition={SNAP_SPRING}
-              style={{ display: 'flex' }}
+              transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
             >
               <button
                 type="button"
                 className={`ss-row ${i === sel ? 'sel' : ''} ${fainted ? 'fainted' : ''} ${active ? 'active' : ''}`}
-                style={{ width: '100%' }}
                 onClick={() => setSel(i)}
                 onDoubleClick={() => { if (canSwitch && !active && !fainted) onSelectSwitch(i); }}
               >
@@ -158,7 +141,7 @@ export const SwitchScreen: React.FC<Props> = ({
                     {active && <em className="ss-tag">On field</em>}
                   </div>
                   <div className="ss-row-hp">
-                    <span className="ss-hp-num" style={{ fontVariantNumeric: 'tabular-nums' }}><b>{p.currentHp}</b>/{p.maxStats.hp}</span>
+                    <span className="ss-hp-num"><b>{p.currentHp}</b>/{p.maxStats.hp}</span>
                     <div className="ss-hp"><div className={`ss-hp-fill ${hpBand(pct)}`} style={{ width: `${pct}%` }} /></div>
                   </div>
                 </div>
@@ -178,11 +161,10 @@ export const SwitchScreen: React.FC<Props> = ({
           <motion.div
             className="ss-summary"
             key={mon.instanceId}
-            style={{ animation: 'none' }}
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.985 }}
-            transition={{ duration: reducedMotion ? 0.01 : 0.22, ease: GLIDE_EASE }}
+            transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.2, ease: GLIDE_EASE }}
           >
             <div className="ss-tabs">
               <button type="button" className="ss-key" onClick={() => setTab('moves')}>L</button>
@@ -203,11 +185,11 @@ export const SwitchScreen: React.FC<Props> = ({
               {tab === 'moves' ? (
                 <motion.div
                   key="tab-moves"
+                  className="ss-moves-pane"
                   initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-                  transition={{ duration: reducedMotion ? 0.01 : 0.16, ease: GLIDE_EASE }}
-                  style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
+                  transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.16, ease: GLIDE_EASE }}
                 >
                   <div className="ss-moves">
                     {mon.moves
@@ -217,7 +199,7 @@ export const SwitchScreen: React.FC<Props> = ({
                       <div key={move.id} className="ss-move" style={{ ['--tc' as string]: TYPE_COLORS[move.type] || '#888' }}>
                         <TypeBadge type={move.type} size={34} />
                         <span className="ss-move-name">{move.name}</span>
-                        <span className="ss-move-pp" style={{ fontVariantNumeric: 'tabular-nums' }}><b>{currentPp}</b>/{move.maxPp}</span>
+                        <span className="ss-move-pp"><b>{currentPp}</b>/{move.maxPp}</span>
                       </div>
                     ))}
                   </div>
@@ -236,13 +218,13 @@ export const SwitchScreen: React.FC<Props> = ({
                   initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-                  transition={{ duration: reducedMotion ? 0.01 : 0.16, ease: GLIDE_EASE }}
+                  transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.16, ease: GLIDE_EASE }}
                 >
-                  <div style={{ display: 'grid', gridTemplateColumns: '100px 40px 1fr 60px', gap: '14px', padding: '0 14px 4px', fontSize: '11px', fontWeight: 800, color: 'rgba(255,255,255,0.6)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  <div className="ss-stats-head">
                     <span>Stat</span>
                     <span>Base</span>
                     <span>EVs</span>
-                    <span style={{ textAlign: 'right' }}>Total</span>
+                    <span className="ss-stats-head-total">Total</span>
                   </div>
                   {STATS.map(({ key, label }) => {
                     const baseVal = mon.species.baseStats[key];
@@ -252,18 +234,18 @@ export const SwitchScreen: React.FC<Props> = ({
                     const down = nature?.minus === key;
                     const evWidth = Math.min(100, (evVal / 32) * 100);
                     return (
-                      <div key={key} className={`ss-stat ${up ? 'up' : ''} ${down ? 'down' : ''}`} style={{ gridTemplateColumns: '100px 40px 1fr 60px', gap: '14px' }}>
-                        <span className="ss-stat-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div key={key} className={`ss-stat ${up ? 'up' : ''} ${down ? 'down' : ''}`}>
+                        <span className="ss-stat-label">
                           {label}
                           {up && <Chevrons dir="up" />}
                           {down && <Chevrons dir="down" />}
                         </span>
-                        <span style={{ fontSize: '15px', color: 'rgba(255,255,255,0.8)', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{baseVal}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <div className="ss-stat-bar" style={{ flex: 1 }}><div style={{ width: `${evWidth}%` }} /></div>
-                          <span style={{ fontSize: '14px', color: 'rgba(255,255,255,0.8)', fontWeight: 700, width: '20px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{evVal}</span>
+                        <span className="ss-stat-base">{baseVal}</span>
+                        <div className="ss-stat-ev-wrap">
+                          <div className="ss-stat-bar"><div style={{ width: `${evWidth}%` }} /></div>
+                          <span className="ss-stat-ev-val">{evVal}</span>
                         </div>
-                        <b className="ss-stat-val" style={{ fontVariantNumeric: 'tabular-nums' }}>{key === 'hp' ? `${mon.currentHp}/${val}` : val}</b>
+                        <b className="ss-stat-val">{key === 'hp' ? `${mon.currentHp}/${val}` : val}</b>
                       </div>
                     );
                   })}
@@ -276,13 +258,9 @@ export const SwitchScreen: React.FC<Props> = ({
               <motion.button
                 type="button"
                 className="ss-send"
-                style={{
-                  transition: 'box-shadow 0.2s, filter 0.2s',
-                  ...(reducedMotion ? { transform: 'none' } : {}),
-                }}
-                whileHover={reducedMotion ? undefined : { scale: 1.03, y: -1 }}
-                whileTap={reducedMotion ? undefined : { scale: 0.97 }}
-                transition={SNAP_SPRING}
+                whileHover={reducedMotion ? undefined : { scale: 1.02, y: -1 }}
+                whileTap={reducedMotion ? undefined : { scale: 0.98 }}
+                transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
                 onClick={() => onSelectSwitch(sel)}
               >
                 Send out {mon.nickname}
@@ -298,12 +276,12 @@ export const SwitchScreen: React.FC<Props> = ({
       {/* ------- Right: opponent party ------- */}
       <motion.div
         className="ss-opp"
-        variants={listVariants}
-        initial="hidden"
+        variants={reducedMotion ? undefined : STAGGER_FAST}
+        initial={reducedMotion ? false : 'hidden'}
         animate="show"
       >
         <div className="ss-opp-head">
-          <div className="ss-movetime" style={{ fontVariantNumeric: 'tabular-nums' }}>MOVE TIME <b>{timeLeft}</b></div>
+          <div className="ss-movetime">MOVE TIME <b>{timeLeft}</b></div>
           <div className="ss-opp-name">{opponentName || 'Opponent'}</div>
         </div>
         {opponentTeamState.map((p) => {
@@ -311,17 +289,20 @@ export const SwitchScreen: React.FC<Props> = ({
           const pct = pctOf(p);
           const t = p.activeTypes ?? p.species.types;
           return (
-            <motion.div key={p.instanceId} variants={rowVariants} style={{ display: 'flex' }}>
+            <motion.div
+              key={p.instanceId}
+              className="ss-row-wrap"
+              variants={reducedMotion ? undefined : STAGGER_ITEM}
+            >
               <div
                 className={`ss-opp-row ${revealed ? '' : 'hidden-mon'} ${revealed && p.currentHp <= 0 ? 'fainted' : ''}`}
-                style={{ width: '100%' }}
               >
                 <img className="ss-opp-sprite" src={getSpriteUrls(p.species.id, p.isMegaEvolved ? p.nickname : undefined).icon} alt="" onError={hide} />
                 <div className="ss-opp-mid">
                   {revealed && (
                     <>
                       <div className="ss-hp small"><div className={`ss-hp-fill ${hpBand(pct)}`} style={{ width: `${pct}%` }} /></div>
-                      <span className="ss-opp-pct" style={{ fontVariantNumeric: 'tabular-nums' }}>{pct}%</span>
+                      <span className="ss-opp-pct">{pct}%</span>
                     </>
                   )}
                 </div>
