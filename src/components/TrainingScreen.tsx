@@ -304,81 +304,83 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
         {/* Right Column: Training Customizer */}
         {activePkmn && species ? (
           <div className="sp-customizer-stack">
-            <motion.div variants={reducedMotion ? undefined : STAGE_ITEM} className="sp-panel sp-hero-card">
-              <img src={species.spriteUrl} alt={species.name} className="sp-hero-sprite" draggable={false} />
-              <div className="sp-hero-meta">
-                <input
-                  type="text"
-                  value={activePkmn.nickname || ''}
-                  onChange={(e) => handleFieldChange('nickname', e.target.value)}
-                  className="input-base sp-nickname-input"
-                  placeholder="Nickname"
-                />
-                <div className="sp-hero-tags">
-                  {species.types.map((t) => (
-                    <span key={t} className={`type-tag sp-type-pill type-${t.toLowerCase()}`}>
-                      {t}
+            <motion.div variants={reducedMotion ? undefined : STAGE_ITEM} className="sp-panel sp-summary-card">
+              <div className="sp-hero-row">
+                <img src={species.spriteUrl} alt={species.name} className="sp-hero-sprite" draggable={false} />
+                <div className="sp-hero-meta">
+                  <input
+                    type="text"
+                    value={activePkmn.nickname || ''}
+                    onChange={(e) => handleFieldChange('nickname', e.target.value)}
+                    className="input-base sp-nickname-input"
+                    placeholder="Nickname"
+                  />
+                  <div className="sp-hero-tags">
+                    {species.types.map((t) => (
+                      <span key={t} className={`type-tag sp-type-pill type-${t.toLowerCase()}`}>
+                        {t}
+                      </span>
+                    ))}
+                    <span className={`sp-squad-pill ${isActiveInSquad ? 'in-squad' : ''}`}>
+                      {isActiveInSquad ? 'In Party' : 'PC Box'}
                     </span>
-                  ))}
-                  <span className={`sp-squad-pill ${isActiveInSquad ? 'in-squad' : ''}`}>
-                    {isActiveInSquad ? 'ACTIVE SQUAD' : 'PC BOX'}
-                  </span>
+                  </div>
                 </div>
               </div>
-            </motion.div>
 
-            {/* Config Selectors: Nature, Ability, & Held Item */}
-            <motion.div variants={reducedMotion ? undefined : STAGE_ITEM} className="sp-config-grid">
-              <div className="sp-panel">
-                <label className="sp-field-label">Nature</label>
-                <select
-                  value={activePkmn.nature}
-                  onChange={(e) => handleFieldChange('nature', e.target.value)}
-                  className="input-base"
-                >
-                  {NATURES.map((n) => (
-                    <option key={n.name} value={n.name}>
-                      {n.name} {n.plus && n.minus ? `(+${STAT_SHORT[n.plus]}, -${STAT_SHORT[n.minus]})` : '(Neutral)'}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {/* Config Selectors: Nature, Ability, & Held Item */}
+              <div className="sp-config-strip">
+                <div className="sp-config-field">
+                  <label className="sp-field-label">Nature</label>
+                  <select
+                    value={activePkmn.nature}
+                    onChange={(e) => handleFieldChange('nature', e.target.value)}
+                    className="input-base"
+                  >
+                    {NATURES.map((n) => (
+                      <option key={n.name} value={n.name}>
+                        {n.name} {n.plus && n.minus ? `(+${STAT_SHORT[n.plus]}, -${STAT_SHORT[n.minus]})` : '(Neutral)'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="sp-panel">
-                <label className="sp-field-label">Ability</label>
-                <select
-                  value={activePkmn.ability}
-                  onChange={(e) => handleFieldChange('ability', e.target.value)}
-                  className="input-base"
-                >
-                  {species.abilities.map((ab) => (
-                    <option key={ab} value={ab}>
-                      {ab}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                <div className="sp-config-field">
+                  <label className="sp-field-label">Ability</label>
+                  <select
+                    value={activePkmn.ability}
+                    onChange={(e) => handleFieldChange('ability', e.target.value)}
+                    className="input-base"
+                  >
+                    {species.abilities.map((ab) => (
+                      <option key={ab} value={ab}>
+                        {ab}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="sp-panel">
-                <label className="sp-field-label">Held Item</label>
-                <ItemSelect
-                  value={activePkmn.item}
-                  onChange={(itemId) => handleFieldChange('item', itemId)}
-                  takenItemMap={
-                    isActiveInSquad
-                      ? pokemonList
-                          .filter((m) => activeTeamIds.includes(m.id) && m.id !== activePkmn.id)
-                          .reduce((acc, teammate) => {
-                            if (teammate.item && teammate.item !== 'none') {
-                              const teammateSpec = POKEMON_ROSTER.find((s) => s.id === teammate.speciesId);
-                              acc[teammate.item] = teammate.nickname || teammateSpec?.name || 'Teammate';
-                            }
-                            return acc;
-                          }, {} as Record<string, string>)
-                      : {}
-                  }
-                  enforceItemClause={isActiveInSquad}
-                />
+                <div className="sp-config-field">
+                  <label className="sp-field-label">Held Item</label>
+                  <ItemSelect
+                    value={activePkmn.item}
+                    onChange={(itemId) => handleFieldChange('item', itemId)}
+                    takenItemMap={
+                      isActiveInSquad
+                        ? pokemonList
+                            .filter((m) => activeTeamIds.includes(m.id) && m.id !== activePkmn.id)
+                            .reduce((acc, teammate) => {
+                              if (teammate.item && teammate.item !== 'none') {
+                                const teammateSpec = POKEMON_ROSTER.find((s) => s.id === teammate.speciesId);
+                                acc[teammate.item] = teammate.nickname || teammateSpec?.name || 'Teammate';
+                              }
+                              return acc;
+                            }, {} as Record<string, string>)
+                        : {}
+                    }
+                    enforceItemClause={isActiveInSquad}
+                  />
+                </div>
               </div>
             </motion.div>
 
@@ -386,7 +388,7 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
             <motion.div variants={reducedMotion ? undefined : STAGE_ITEM} className="sp-panel">
               <div className="sp-section-head">
                 <h3 className="sp-section-title">
-                  <Sparkles size={17} color="#f5b942" /> Learnable Moveset ({species.learnset.length} Reg M-C Moves)
+                  <Sparkles size={16} /> Moveset ({species.learnset.length} Reg M-C Moves)
                 </h3>
                 <div className="sp-move-filter-wrap">
                   <Search size={13} className="sp-roster-search-icon" />
@@ -482,7 +484,7 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
             <motion.div variants={reducedMotion ? undefined : STAGE_ITEM} className="sp-panel">
               <div className="sp-section-head">
                 <h3 className="sp-section-title">
-                  <Dumbbell size={17} color="#38bdf8" /> Stat Points (SP) Spread (Lv. 50)
+                  <Dumbbell size={16} /> Stat Points (Lv. 50)
                 </h3>
                 <span className={`sp-budget-pill ${totalEvs > 66 ? 'over' : ''}`}>
                   SP Total: <AnimatedNumber value={totalEvs} /> / 66
@@ -496,14 +498,14 @@ export const TrainingScreen: React.FC<TrainingScreenProps> = ({
                   onClick={() => applyEvPreset({ hp: 2, attack: 32, defense: 0, spAtk: 0, spDef: 0, speed: 32 }, 'Jolly')}
                   className="sp-preset-btn"
                 >
-                  <Zap size={12} color="#38bdf8" /> Phys Sweeper (32 Atk / 32 Spe)
+                  <Zap size={12} /> Phys Sweeper (32 Atk / 32 Spe)
                 </button>
                 <button
                   type="button"
                   onClick={() => applyEvPreset({ hp: 2, attack: 0, defense: 0, spAtk: 32, spDef: 0, speed: 32 }, 'Timid')}
                   className="sp-preset-btn"
                 >
-                  <Zap size={12} color="#f5b942" /> Spec Sweeper (32 SpA / 32 Spe)
+                  <Zap size={12} /> Spec Sweeper (32 SpA / 32 Spe)
                 </button>
                 <button
                   type="button"

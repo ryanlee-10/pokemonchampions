@@ -59,10 +59,10 @@
   pointer-events: none;
   z-index: 3;
 }
-.ar-pad-opp { left: 63%; top: 47%; width: 22vw; height: 5vh; }
-.ar-pad-my { left: 35%; top: 80%; width: 28vw; height: 7vh; }
-.ar-pad-opp.doubles { width: 13vw; height: 4.2vh; }
-.ar-pad-my.doubles { width: 16vw; height: 5.5vh; top: 80%; }
+.ar-pad-opp { width: 15vw; height: 3.8vh; }
+.ar-pad-my { width: 22vw; height: 5.5vh; }
+.ar-pad-opp.doubles { width: 11.5vw; height: 3.4vh; }
+.ar-pad-my.doubles { width: 15vw; height: 4.5vh; }
 
 /* ---------- Camera ---------- */
 .bv-camera-rig { position: absolute; inset: 0; pointer-events: none; }
@@ -80,8 +80,10 @@
    ============================================================ */
 .fx-terrain { position: absolute; inset: 0; pointer-events: none; animation: fx-fade-in 0.8s ease; }
 .fx-terrain-floor {
-  position: absolute; left: 0; right: 0; top: 48%; bottom: 0;
+  position: absolute; left: 0; right: 0; top: 36%; bottom: 0;
   mix-blend-mode: soft-light; opacity: 0.95;
+  mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 100%);
 }
 .fx-terrain-floor::after { /* coloured rim light on the horizon */
   content: ''; position: absolute; left: 0; right: 0; top: -2px; height: 8px; filter: blur(4px);
@@ -279,7 +281,7 @@
 }
 .bv-mon-opp .bv-sprite { height: clamp(110px, 20vh, 200px); max-width: 240px; }
 .bv-mon-my .bv-sprite { height: clamp(150px, 30vh, 300px); max-width: 340px; }
-.bv-shadow { position: absolute; bottom: -4px; width: 64%; height: 16px; background: radial-gradient(ellipse, rgba(0,0,0,0.35), transparent 70%); z-index: -1; }
+.bv-shadow { position: absolute; bottom: -2px; width: 58%; height: 12px; opacity: 0.72; background: radial-gradient(ellipse, rgba(20, 26, 22, 0.36), transparent 72%); z-index: -1; }
 .bv-mon.actor .bv-sprite { filter: drop-shadow(0 0 2px #ffffff) drop-shadow(0 0 6px rgba(255, 255, 255, 0.85)) drop-shadow(0 4px 0 rgba(20, 26, 22, 0.14)); }
 .bv-mon.hit .bv-sprite { animation: bv-hit 0.5s ease-out !important; }
 .bv-mon.stat-drop .bv-sprite { animation: bv-stat-down 0.7s ease-in-out; }

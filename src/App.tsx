@@ -235,7 +235,12 @@ export function App() {
                     onBackToMenu={() => setScreen('MAIN_MENU')}
                   />
                 )}
-                {screen === 'PROFILE' && <ProfileScreen />}
+                {screen === 'PROFILE' && (
+                  <ProfileScreen
+                    activeTeam={activeTeam}
+                    activeTeamName={teams[activeTeamIdx]?.name || 'Alpha Squad'}
+                  />
+                )}
                 {screen === 'BATTLE' && (
                   <BattleScreen
                     key={battleKey}

@@ -15,7 +15,6 @@ import '../styles/teambuilder.css';
 import {
   Activity,
   ArrowDownUp,
-  Package,
   Plus,
   Trash2,
   Shield,
@@ -38,10 +37,17 @@ import {
   XCircle
 } from 'lucide-react';
 import { ItemSelect } from './ItemSelect';
+import { TypeBadge } from '../intro/TypeRing';
 import { exportTeamToShowdown, parseShowdownText, validateRegMCTeam } from '../utils/showdownParser';
 
 function createPokemonInstanceId(): string {
   return `pkmn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+}
+
+function getItemDisplayName(itemId?: string): string {
+  if (!itemId || itemId === 'none') return 'No item';
+  const itemObj = HELD_ITEMS.find((i) => i.id === itemId);
+  return itemObj?.name || itemId.replace(/_/g, ' ');
 }
 
 const ALL_POKEMON_TYPES: PokemonType[] = [
@@ -242,6 +248,7 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
   const [rosterSearchQuery, setRosterSearchQuery] = useState<string>('');
   const [rosterFilter, setRosterFilter] = useState<string>('ALL');
   const [boxSearchQuery, setBoxSearchQuery] = useState<string>('');
+  const [boxTypeFilter, setBoxTypeFilter] = useState<'ALL' | 'MEGA' | PokemonType>('ALL');
   const [editingTeamNameIdx, setEditingTeamNameIdx] = useState<number | null>(null);
   const [newTeamNameInput, setNewTeamNameInput] = useState<string>('');
   const [showAnalyzerDrawer, setShowAnalyzerDrawer] = useState<boolean>(false);
@@ -817,12 +824,25 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
     
   const selectedSpecies = selectedObject ? POKEMON_ROSTER.find(s => s.id === selectedObject.speciesId) : null;
 
+  const filteredPcBox = pcBox.filter(pkmn => {
+    const spec = POKEMON_ROSTER.find((s) => s.id === pkmn.speciesId);
+    if (boxTypeFilter === 'MEGA' && !spec?.megaForm) return false;
+    if (boxTypeFilter !== 'ALL' && boxTypeFilter !== 'MEGA' && !(spec?.types || []).includes(boxTypeFilter)) {
+      return false;
+    }
+    if (!boxSearchQuery.trim()) return true;
+    const q = boxSearchQuery.toLowerCase();
+    return (
+      (pkmn.nickname && pkmn.nickname.toLowerCase().includes(q)) ||
+      (spec && spec.name.toLowerCase().includes(q)) ||
+      (spec && spec.types.some(t => t.toLowerCase().includes(q)))
+    );
+  });
+
   return (
     <div className="boxes-scene">
       <div className="boxes-header">
-        <h2 className="boxes-title">
-          <Package size={24} /> Box &amp; Team Manager
-        </h2>
+        <h2 className="boxes-title">Boxes</h2>
         <div className="boxes-header-actions">
           <button
             type="button"
@@ -831,8 +851,8 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
             disabled={currentTeamPokemon.length === 0}
             title="Copy active team as Showdown Pokepaste"
           >
-            {quickCopied ? <Check size={15} /> : <Copy size={15} />}
-            {quickCopied ? 'Copied!' : 'Export Pokepaste'}
+            {quickCopied ? <Check size={14} /> : <Copy size={14} />}
+            {quickCopied ? 'Copied' : 'Export Pokepaste'}
           </button>
           <button
             type="button"
@@ -844,14 +864,14 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
               setShowShowdownModal(true);
             }}
           >
-            <FileText size={15} /> Showdown Import / Export
+            <FileText size={14} /> Import / Export
           </button>
           <button
             type="button"
             className="boxes-hdr-btn primary"
             onClick={() => setShowAddModal(true)}
           >
-            <Plus size={16} /> Add to PC Box
+            <Plus size={15} /> Add Pokémon
           </button>
         </div>
       </div>
@@ -884,7 +904,7 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                     </div>
                   ) : (
                     <>
-                      <Shield size={14} />
+                      <Shield size={13} />
                       <span className="team-tab-name">{team.name}</span>
                       <span className="team-tab-actions">
                         <button
@@ -919,22 +939,16 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
               );
             })}
             <button type="button" className="team-new-btn" onClick={handleCreateNewTeam}>
-              <Plus size={14} /> New Team
+              <Plus size={13} /> New Team
             </button>
           </div>
 
-          {/* Compact Squad Status, Legality Trigger & Analyzer Launch */}
+          {/* Quiet single-line status strip */}
           <div className="squad-status-bar">
             <div className="squad-status-top">
-              <span className="squad-count-label tnum">
-                SQUAD ({currentTeamPokemon.length}/6)
-              </span>
-              <div className="squad-status-pills">
-                {megaCapableCount > 0 && (
-                  <span className="squad-mega-pill tnum">
-                    <Sparkles size={11} /> {megaCapableCount} Mega ({megaCapableCount > 1 ? '1/Battle' : 'Ready'})
-                  </span>
-                )}
+              <div className="squad-status-summary">
+                <span className="squad-count-label tnum">Party · {currentTeamPokemon.length}/6</span>
+                <span className="squad-dot-sep" aria-hidden>·</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -943,8 +957,8 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                   }}
                   aria-expanded={showAnalyzerDrawer && analyzerTab === 'legality'}
                   aria-haspopup="dialog"
-                  title="Inspect Regulation M-C Legality Checklist in Analyzer Drawer"
-                  className={`legality-trigger-pill ${
+                  title="Inspect Regulation M-C Legality Checklist"
+                  className={`legality-link-btn ${
                     regValidation.valid
                       ? regValidation.warnings.length > 0
                         ? 'warn'
@@ -952,46 +966,33 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                       : 'fail'
                   }`}
                 >
-                  {regValidation.valid ? (
-                    regValidation.warnings.length > 0 ? <AlertTriangle size={11} /> : <Check size={11} />
-                  ) : (
-                    <AlertTriangle size={11} />
-                  )}
                   {regValidation.valid
                     ? regValidation.warnings.length > 0
-                      ? `Reg M-C Legal (${regValidation.warnings.length} Note${regValidation.warnings.length > 1 ? 's' : ''})`
-                      : 'Reg M-C Legal'
-                    : `Reg M-C: ${regValidation.errors.length} Issue${regValidation.errors.length > 1 ? 's' : ''}`}
+                      ? `Legal (${regValidation.warnings.length} note${regValidation.warnings.length > 1 ? 's' : ''})`
+                      : 'Legal'
+                    : `${regValidation.errors.length} issue${regValidation.errors.length > 1 ? 's' : ''}`}
                 </button>
               </div>
-            </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setAnalyzerTab('synergy');
-                setShowAnalyzerDrawer(true);
-              }}
-              aria-expanded={showAnalyzerDrawer}
-              aria-haspopup="dialog"
-              title="Open 18-Type Defensive Synergy Heatmap, Lv. 50 Speed-Tier Ladder & Legality Drawer"
-              className={`analyzer-launch-btn ${showAnalyzerDrawer ? 'is-open' : ''}`}
-            >
-              <span className="analyzer-launch-left">
-                <Activity size={13} />
-                Team Synergy &amp; Speed Tiers
-              </span>
-              <span className="analyzer-launch-right">
-                {synergyAnalysis.criticalTypes.length > 0 ? (
-                  <span className="analyzer-risk-badge risk tnum">
-                    {synergyAnalysis.criticalTypes.length} Risk{synergyAnalysis.criticalTypes.length > 1 ? 's' : ''}
+              <button
+                type="button"
+                onClick={() => {
+                  setAnalyzerTab('synergy');
+                  setShowAnalyzerDrawer(true);
+                }}
+                aria-expanded={showAnalyzerDrawer}
+                aria-haspopup="dialog"
+                title="Open Defensive Synergy, Speed Tiers & Legality Drawer"
+                className={`analyzer-link-btn ${showAnalyzerDrawer ? 'is-open' : ''}`}
+              >
+                <span>Synergy</span>
+                {synergyAnalysis.criticalTypes.length > 0 && (
+                  <span className="analyzer-risk-dot tnum">
+                    {synergyAnalysis.criticalTypes.length}
                   </span>
-                ) : currentTeamPokemon.length > 0 ? (
-                  <span className="analyzer-risk-badge ok">Covered</span>
-                ) : null}
-                <Gauge size={13} />
-              </span>
-            </button>
+                )}
+              </button>
+            </div>
 
             {regValidation.errors.length > 0 && (
               <button
@@ -1020,6 +1021,8 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
               const spec = pkmn ? POKEMON_ROSTER.find(s => s.id === pkmn.speciesId) : null;
               const isSelected = selectedSlot?.location === 'TEAM' && selectedSlot.index === slotIdx;
               const isDragging = draggedSlot?.location === 'TEAM' && draggedSlot.index === slotIdx;
+              const itemName = pkmn ? getItemDisplayName(pkmn.item) : 'No item';
+              const hasItem = Boolean(pkmn?.item && pkmn.item !== 'none');
               const slotMotionTransition = reducedMotion
                 ? INSTANT_TRANSITION
                 : {
@@ -1049,41 +1052,15 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                     >
                       <img src={spec.spriteUrl} alt={spec.name} className="slot-sprite" draggable={false} />
                       <div className="slot-info">
-                        <div className="slot-top-row">
-                          <div className="slot-name">
-                            {pkmn.nickname || spec.name}
-                          </div>
-                          {onTrainPokemon && (
-                            <button
-                              type="button"
-                              className="slot-train-btn"
-                              title="Train SP & Moves"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onTrainPokemon(pkmn.id);
-                              }}
-                            >
-                              <Dumbbell size={11} /> Train
-                            </button>
-                          )}
+                        <div className="slot-name">{pkmn.nickname || spec.name}</div>
+                        <div className={`slot-meta-sub ${!hasItem ? 'is-empty-item' : ''}`}>
+                          {itemName} · {pkmn.ability}
                         </div>
-                        <div className="slot-meta-sub">
-                          {pkmn.ability} · {pkmn.nature}
-                        </div>
-                        <div className="slot-item" onClick={(e) => e.stopPropagation()}>
-                          <ItemSelect
-                            value={pkmn.item}
-                            onChange={(itemId) => handleItemChange(pkmn.id, 'TEAM', itemId)}
-                            takenItemMap={currentTeamPokemon.reduce((acc, teammate) => {
-                              if (teammate.id !== pkmn.id && teammate.item && teammate.item !== 'none') {
-                                const teammateSpec = POKEMON_ROSTER.find((s) => s.id === teammate.speciesId);
-                                acc[teammate.item] = teammate.nickname || teammateSpec?.name || 'Teammate';
-                              }
-                              return acc;
-                            }, {} as Record<string, string>)}
-                            enforceItemClause={true}
-                          />
-                        </div>
+                      </div>
+                      <div className="slot-types">
+                        {spec.types.slice(0, 2).map((t) => (
+                          <TypeBadge key={t} type={t} size={16} />
+                        ))}
                       </div>
                     </div>
                   </motion.div>
@@ -1103,7 +1080,7 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                       onDragOver={handleDragOver}
                       onDrop={(e) => handleDrop(e, 'TEAM', slotIdx)}
                     >
-                      <span>Empty Slot {slotIdx + 1}</span>
+                      <span>Empty slot {slotIdx + 1}</span>
                     </div>
                   </motion.div>
                 );
@@ -1117,76 +1094,118 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
           <div className="box-storage-card">
             <div className="box-header">
               <div>
-                <h3>PC Storage (<span className="tnum">{pcBox.length}</span>)</h3>
-                <p>Select or Drag a Pokémon to a team slot to swap.</p>
+                <h3>
+                  PC Storage <span className="box-count-muted tnum">({filteredPcBox.length})</span>
+                </h3>
+                <p>Click two Pokémon or drag to swap.</p>
               </div>
-              <div className="box-search-wrap">
-                <Search size={14} className="box-search-icon" />
-                <input
-                  type="text"
-                  placeholder="Search PC Box..."
-                  value={boxSearchQuery}
-                  onChange={e => setBoxSearchQuery(e.target.value)}
-                  className="box-search-input"
-                />
+              <div className="box-filter-controls">
+                <div className="box-search-wrap">
+                  <Search size={14} className="box-search-icon" />
+                  <input
+                    type="text"
+                    placeholder="Search Pokémon..."
+                    value={boxSearchQuery}
+                    onChange={e => setBoxSearchQuery(e.target.value)}
+                    className="box-search-input"
+                  />
+                </div>
+                <select
+                  className="box-type-select"
+                  value={boxTypeFilter}
+                  aria-label="Filter PC box by type"
+                  onChange={(e) => setBoxTypeFilter(e.target.value as 'ALL' | 'MEGA' | PokemonType)}
+                >
+                  <option value="ALL">All types</option>
+                  <option value="MEGA">Mega capable</option>
+                  {ALL_POKEMON_TYPES.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
               </div>
             </div>
 
-            <div className="box-grid">
-              {pcBox.filter(pkmn => {
-                if (!boxSearchQuery.trim()) return true;
-                const spec = POKEMON_ROSTER.find((s) => s.id === pkmn.speciesId);
-                const q = boxSearchQuery.toLowerCase();
-                return (
-                  (pkmn.nickname && pkmn.nickname.toLowerCase().includes(q)) ||
-                  (spec && spec.name.toLowerCase().includes(q)) ||
-                  (spec && spec.types.some(t => t.toLowerCase().includes(q)))
-                );
-              }).map(pkmn => {
-                const spec = POKEMON_ROSTER.find((s) => s.id === pkmn.speciesId);
-                const isSelected = selectedSlot?.location === 'BOX' && selectedSlot.id === pkmn.id;
-                const isDragging = draggedSlot?.location === 'BOX' && draggedSlot.id === pkmn.id;
+            {filteredPcBox.length > 0 ? (
+              <div className="box-grid">
+                {filteredPcBox.map(pkmn => {
+                  const spec = POKEMON_ROSTER.find((s) => s.id === pkmn.speciesId);
+                  const isSelected = selectedSlot?.location === 'BOX' && selectedSlot.id === pkmn.id;
+                  const isDragging = draggedSlot?.location === 'BOX' && draggedSlot.id === pkmn.id;
 
-                return (
-                  <motion.div
-                    key={pkmn.id}
-                    layout={reducedMotion ? false : 'position'}
-                    transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
-                  >
-                    <div
-                      className={`box-mon ${isSelected ? 'selected' : ''} ${isDragging ? 'is-dragging' : ''}`}
-                      onClick={() => handleSlotClick('BOX', undefined, pkmn.id)}
-                      draggable
-                      onDragStart={(e) => handleDragStart(e, 'BOX', undefined, pkmn.id)}
-                      onDragOver={handleDragOver}
-                      onDrop={(e) => handleDrop(e, 'BOX', undefined, pkmn.id)}
-                      onDragEnd={handleDragEnd}
+                  return (
+                    <motion.div
+                      key={pkmn.id}
+                      layout={reducedMotion ? false : 'position'}
+                      transition={reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING}
                     >
-                      <img src={spec?.spriteUrl} alt={spec?.name} className="box-mon-sprite" draggable={false} />
-                      <span className="box-mon-name">{pkmn.nickname || spec?.name}</span>
-                      {pkmn.item !== 'none' && <div className="box-mon-item-indicator" aria-hidden />}
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </div>
+                      <div
+                        className={`box-mon ${isSelected ? 'selected' : ''} ${isDragging ? 'is-dragging' : ''}`}
+                        title={`${pkmn.nickname || spec?.name || pkmn.speciesId} · ${getItemDisplayName(pkmn.item)}`}
+                        onClick={() => handleSlotClick('BOX', undefined, pkmn.id)}
+                        draggable
+                        onDragStart={(e) => handleDragStart(e, 'BOX', undefined, pkmn.id)}
+                        onDragOver={handleDragOver}
+                        onDrop={(e) => handleDrop(e, 'BOX', undefined, pkmn.id)}
+                        onDragEnd={handleDragEnd}
+                      >
+                        <img src={spec?.spriteUrl} alt={spec?.name} className="box-mon-sprite" draggable={false} />
+                        <span className="box-mon-name">{pkmn.nickname || spec?.name}</span>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="box-empty-state">
+                <p>No Pokémon match your search or filter.</p>
+                <button
+                  type="button"
+                  className="boxes-hdr-btn"
+                  onClick={() => {
+                    setBoxSearchQuery('');
+                    setBoxTypeFilter('ALL');
+                  }}
+                >
+                  Clear filters
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* Action Bar / Inspector */}
-          <div className="action-bar">
-            {selectedObject && selectedSpecies ? (
-              <>
+          {/* Contextual Live Inspector Tray */}
+          <AnimatePresence>
+            {selectedObject && selectedSpecies && (
+              <motion.div
+                key={`inspector-${selectedObject.id}`}
+                className="action-bar"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
+                transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.18, ease: GLIDE_EASE }}
+              >
                 <div className="selected-mon-preview">
                   <img src={selectedSpecies.spriteUrl} alt={selectedSpecies.name} className="selected-mon-sprite" />
-                  <div>
+                  <div className="selected-mon-body">
                     <div className="selected-mon-head">
                       <span className="selected-mon-name">{selectedObject.nickname || selectedSpecies.name}</span>
+                      <div className="selected-mon-types">
+                        {selectedSpecies.types.slice(0, 2).map((t) => (
+                          <TypeBadge key={t} type={t} size={15} />
+                        ))}
+                      </div>
                       <span className={`selected-loc-pill ${selectedSlot?.location === 'TEAM' ? 'in-team' : ''}`}>
-                        {selectedSlot?.location === 'TEAM' ? 'In Squad' : 'PC Box'}
+                        {selectedSlot?.location === 'TEAM' ? 'In Party' : 'PC Box'}
                       </span>
                     </div>
-                    <div className="selected-mon-moves">
-                      {selectedObject.ability} · {selectedObject.nature} · {(selectedObject.moves || []).slice(0, 4).map((m) => MOVES_DATABASE[m]?.name || m).join(' / ')}
+                    <div className="selected-mon-meta">
+                      <span>{selectedObject.ability} · {selectedObject.nature}</span>
+                      <div className="selected-mon-move-tags">
+                        {(selectedObject.moves || []).slice(0, 4).map((m) => (
+                          <span key={m} className="selected-move-tag">
+                            {MOVES_DATABASE[m]?.name || m}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1213,23 +1232,35 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({
                       className="btn-primary action-train-btn"
                       onClick={() => onTrainPokemon(selectedObject.id)}
                     >
-                      <Dumbbell size={15} /> Train SP &amp; Moves
+                      <Dumbbell size={14} /> Train
                     </button>
                   )}
 
                   {selectedSlot?.location === 'BOX' && (
-                    <button type="button" className="btn-danger" onClick={() => handleDeleteFromBox(selectedObject.id)}>
-                      <Trash2 size={16} /> Delete
+                    <button
+                      type="button"
+                      className="btn-danger action-icon-btn"
+                      title="Delete from PC Box"
+                      aria-label="Delete from PC Box"
+                      onClick={() => handleDeleteFromBox(selectedObject.id)}
+                    >
+                      <Trash2 size={15} />
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    className="inspector-close-btn"
+                    onClick={() => setSelectedSlot(null)}
+                    title="Deselect Pokémon"
+                    aria-label="Deselect Pokémon"
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
-              </>
-            ) : (
-              <div className="action-bar-hint">
-                Select a Pokémon to inspect moves, change held item, or jump to SP &amp; Move Training.
-              </div>
+              </motion.div>
             )}
-          </div>
+          </AnimatePresence>
         </div>
       </div>
 

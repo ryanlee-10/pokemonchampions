@@ -1,5 +1,6 @@
-import React, { useId } from 'react';
+import React, { useId, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import type { CustomPokemon } from '../types/pokemon';
 import { useAppStore } from '../app/store';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { TYPE_COLORS } from '../data/typeColors';
@@ -20,8 +21,17 @@ const AVATARS = ['⚡', '🔥', '💧', '🌿', '👑', '🌙', '❄️', '🐉'
 const RING_RADIUS = 38;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-export const ProfileScreen: React.FC = () => {
+interface ProfileScreenProps {
+  activeTeam?: CustomPokemon[];
+  activeTeamName?: string;
+}
+
+export const ProfileScreen: React.FC<ProfileScreenProps> = ({
+  activeTeam = [],
+  activeTeamName = 'Active Squad',
+}) => {
   const { profile, setProfileName, setAvatar } = useAppStore();
+  const [isEditing, setIsEditing] = useState(false);
   const storeReduced = useAppStore((s) => s.settings.reducedMotion);
   const osReduced = useReducedMotion();
   const reduced = Boolean(osReduced || storeReduced);
@@ -41,129 +51,196 @@ export const ProfileScreen: React.FC = () => {
         animate={{ opacity: 1, y: 0 }}
         transition={reduced ? INSTANT_TRANSITION : { duration: 0.28, ease: GLIDE_EASE }}
       >
-        <div className="profile-avatar">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.span
-              key={profile.avatar}
-              initial={reduced ? false : { scale: 0.72, opacity: 0, rotate: -10 }}
-              animate={{ scale: 1, opacity: 1, rotate: 0 }}
-              exit={reduced ? undefined : { scale: 0.72, opacity: 0, rotate: 10 }}
-              transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
-            >
-              {profile.avatar}
-            </motion.span>
-          </AnimatePresence>
-        </div>
-
-        <div className="profile-id">
-          <div className="profile-passport-badge">
-            <span>Trainer Card · Regulation M-C</span>
+        <div className="profile-card-main">
+          <div className="profile-avatar">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={profile.avatar}
+                initial={reduced ? false : { scale: 0.72, opacity: 0, rotate: -10 }}
+                animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                exit={reduced ? undefined : { scale: 0.72, opacity: 0, rotate: 10 }}
+                transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
+              >
+                {profile.avatar}
+              </motion.span>
+            </AnimatePresence>
           </div>
-          <input
-            value={profile.name}
-            maxLength={16}
-            onChange={(e) => setProfileName(e.target.value)}
-            aria-label="Trainer name"
-          />
-          <div className="avatar-pick" role="radiogroup" aria-label="Trainer avatar">
-            {AVATARS.map((a) => {
-              const isSelected = a === profile.avatar;
-              return (
-                <motion.button
-                  key={a}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  className={isSelected ? 'active' : ''}
-                  onClick={() => {
-                    playSfx('select');
-                    setAvatar(a);
+
+          <div className="profile-id">
+            <div className="profile-passport-badge">
+              <span>Trainer Card · Regulation M-C</span>
+            </div>
+            <div className="profile-name-row">
+              {isEditing ? (
+                <input
+                  value={profile.name}
+                  maxLength={16}
+                  autoFocus
+                  onChange={(e) => setProfileName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === 'Escape') setIsEditing(false);
                   }}
-                  whileHover={reduced ? undefined : { y: -2, scale: 1.08 }}
-                  whileTap={reduced ? undefined : { scale: 0.9 }}
-                  transition={reduced ? INSTANT_TRANSITION : MICRO_SPRING}
-                >
-                  {isSelected && (
-                    <motion.span
-                      layoutId="avatar-active-pill"
-                      className="avatar-pick-pill"
-                      transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
+                  aria-label="Trainer name"
+                />
+              ) : (
+                <h2 className="profile-name-display">{profile.name || 'Trainer'}</h2>
+              )}
+              <button
+                type="button"
+                className="profile-edit-btn"
+                onClick={() => setIsEditing((prev) => !prev)}
+                aria-expanded={isEditing}
+              >
+                {isEditing ? 'Done' : 'Edit'}
+              </button>
+            </div>
+          </div>
+
+          <div className="profile-stats">
+            <div className="profile-stat-nums">
+              <div className="profile-stat-cell">
+                <b className="stat-wins"><AnimatedNumber value={profile.wins} /></b>
+                <small>Wins</small>
+              </div>
+              <div className="profile-stat-cell">
+                <b className="stat-losses"><AnimatedNumber value={profile.losses} /></b>
+                <small>Losses</small>
+              </div>
+              <div className="profile-stat-cell">
+                <b><AnimatedNumber value={total} /></b>
+                <small>Matches</small>
+              </div>
+            </div>
+
+            <div
+              className="winrate-ring"
+              role="img"
+              aria-label={`Win rate ${rate} percent`}
+            >
+              <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
+                <defs>
+                  <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#1d6fd6" />
+                    <stop offset="100%" stopColor="#138a5b" />
+                  </linearGradient>
+                </defs>
+                <circle
+                  className="winrate-ring-track"
+                  cx="48"
+                  cy="48"
+                  r={RING_RADIUS}
+                  fill="none"
+                  strokeWidth="7"
+                />
+                <motion.circle
+                  className="winrate-ring-fill"
+                  cx="48"
+                  cy="48"
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke={`url(#${ringGradId})`}
+                  strokeWidth="7"
+                  strokeLinecap="round"
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  transform="rotate(-90 48 48)"
+                  initial={
+                    reduced
+                      ? { strokeDashoffset: targetOffset }
+                      : { strokeDashoffset: RING_CIRCUMFERENCE }
+                  }
+                  animate={{ strokeDashoffset: targetOffset }}
+                  transition={
+                    reduced
+                      ? INSTANT_TRANSITION
+                      : { type: 'spring', stiffness: 130, damping: 24, mass: 0.85 }
+                  }
+                />
+              </svg>
+              <div className="winrate-ring-label">
+                <strong><AnimatedNumber value={rate} suffix="%" /></strong>
+                <small>Win Rate</small>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Collapsible Avatar Emblem Picker */}
+        <AnimatePresence initial={false}>
+          {isEditing && (
+            <motion.div
+              key="profile-edit-tray"
+              className="profile-edit-tray"
+              initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+              animate={reduced ? { opacity: 1 } : { opacity: 1, height: 'auto' }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+              transition={reduced ? INSTANT_TRANSITION : { duration: 0.2, ease: GLIDE_EASE }}
+            >
+              <div className="profile-edit-tray-inner">
+                <span className="profile-edit-label">Emblem</span>
+                <div className="avatar-pick" role="radiogroup" aria-label="Trainer avatar">
+                  {AVATARS.map((a) => {
+                    const isSelected = a === profile.avatar;
+                    return (
+                      <motion.button
+                        key={a}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        className={isSelected ? 'active' : ''}
+                        onClick={() => {
+                          playSfx('select');
+                          setAvatar(a);
+                        }}
+                        whileHover={reduced ? undefined : { y: -2, scale: 1.08 }}
+                        whileTap={reduced ? undefined : { scale: 0.9 }}
+                        transition={reduced ? INSTANT_TRANSITION : MICRO_SPRING}
+                      >
+                        {isSelected && (
+                          <motion.span
+                            layoutId="avatar-active-pill"
+                            className="avatar-pick-pill"
+                            transition={reduced ? INSTANT_TRANSITION : SNAP_SPRING}
+                          />
+                        )}
+                        <span className="avatar-pick-emoji">{a}</span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Active Squad Showcase */}
+        {activeTeam.length > 0 && (
+          <div className="profile-squad-strip">
+            <div className="profile-squad-head">
+              <span className="profile-squad-label">{activeTeamName}</span>
+              <span className="profile-squad-count tnum">{activeTeam.length}/6</span>
+            </div>
+            <div className="profile-squad-grid">
+              {activeTeam.slice(0, 6).map((mon) => {
+                const sp = POKEMON_ROSTER.find((s) => s.id === mon.speciesId);
+                return (
+                  <div key={mon.id} className="profile-squad-tile">
+                    <img
+                      src={getSpriteUrls(mon.speciesId).front}
+                      onError={(e) => {
+                        if (sp?.spriteUrl && e.currentTarget.src !== sp.spriteUrl) {
+                          e.currentTarget.src = sp.spriteUrl;
+                        }
+                      }}
+                      alt={mon.nickname || sp?.name || mon.speciesId}
+                      draggable={false}
                     />
-                  )}
-                  <span className="avatar-pick-emoji">{a}</span>
-                </motion.button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="profile-stats">
-          <div className="profile-stat-nums">
-            <div className="profile-stat-cell">
-              <b className="stat-wins"><AnimatedNumber value={profile.wins} /></b>
-              <small>Wins</small>
-            </div>
-            <div className="profile-stat-cell">
-              <b className="stat-losses"><AnimatedNumber value={profile.losses} /></b>
-              <small>Losses</small>
-            </div>
-            <div className="profile-stat-cell">
-              <b><AnimatedNumber value={total} /></b>
-              <small>Matches</small>
+                    <span>{mon.nickname || sp?.name}</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
-
-          <div
-            className="winrate-ring"
-            role="img"
-            aria-label={`Win rate ${rate} percent`}
-          >
-            <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
-              <defs>
-                <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#1d6fd6" />
-                  <stop offset="55%" stopColor="#138a5b" />
-                  <stop offset="100%" stopColor="#e03a3e" />
-                </linearGradient>
-              </defs>
-              <circle
-                className="winrate-ring-track"
-                cx="48"
-                cy="48"
-                r={RING_RADIUS}
-                fill="none"
-                strokeWidth="7"
-              />
-              <motion.circle
-                className="winrate-ring-fill"
-                cx="48"
-                cy="48"
-                r={RING_RADIUS}
-                fill="none"
-                stroke={`url(#${ringGradId})`}
-                strokeWidth="7"
-                strokeLinecap="round"
-                strokeDasharray={RING_CIRCUMFERENCE}
-                transform="rotate(-90 48 48)"
-                initial={
-                  reduced
-                    ? { strokeDashoffset: targetOffset }
-                    : { strokeDashoffset: RING_CIRCUMFERENCE }
-                }
-                animate={{ strokeDashoffset: targetOffset }}
-                transition={
-                  reduced
-                    ? INSTANT_TRANSITION
-                    : { type: 'spring', stiffness: 130, damping: 24, mass: 0.85 }
-                }
-              />
-            </svg>
-            <div className="winrate-ring-label">
-              <strong><AnimatedNumber value={rate} suffix="%" /></strong>
-              <small>Win Rate</small>
-            </div>
-          </div>
-        </div>
+        )}
       </motion.section>
 
       <div className="profile-cols">

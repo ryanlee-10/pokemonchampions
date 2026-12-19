@@ -1,6 +1,6 @@
 import React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ArrowLeft, Shield, Sparkles, Check, X, Layers } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import type { BattleFormat, CustomPokemon } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { HELD_ITEMS } from '../data/items';
@@ -25,13 +25,16 @@ interface TeamPreviewProps {
   onExit: () => void;
 }
 
-const getSlotLabel = (format: BattleFormat, pickIndex: number): { label: string; isLead: boolean } => {
+const getSlotLabel = (
+  format: BattleFormat,
+  pickIndex: number
+): { label: string; orderNum: number; isLead: boolean } => {
   const leadCount = format === 'Singles' ? 1 : 2;
   const isLead = pickIndex < leadCount;
   const label = isLead
-    ? `LEAD #${pickIndex + 1}`
-    : `BENCH #${pickIndex - leadCount + 1}`;
-  return { label, isLead };
+    ? `Lead ${pickIndex + 1}`
+    : `Bench ${pickIndex - leadCount + 1}`;
+  return { label, orderNum: pickIndex + 1, isLead };
 };
 
 const getCleanItemName = (itemId?: string) => {
@@ -92,7 +95,6 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
   return (
     <div className="tp-root">
       <div className="tp-bg-glow" aria-hidden />
-      <div className="tp-bg-grid" aria-hidden />
 
       <div className="tp-shell">
         <motion.header
@@ -106,9 +108,7 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
           </button>
 
           <div className="tp-title-block">
-            <div className="tp-kicker">
-              <Shield size={14} /> REGULATION M-C · {format.toUpperCase()}
-            </div>
+            <div className="tp-kicker">Regulation M-C · {format}</div>
             <h1>Team Preview — Pick {requiredPicks} of {playerTeam.length}</h1>
             <p>{format === 'Singles' ? 'Pick 1 Lead and 2 Bench Pokémon' : 'Pick 2 Leads and 2 Bench Pokémon'}</p>
           </div>
@@ -116,7 +116,7 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
           <div className="tp-header-right">
             {!isWaitingForOpponentTeam && (
               <div className={`bv-timer ${timeLeft <= 15 ? 'urgent-pulse' : ''}`}>
-                <span>PICK TIME</span>
+                <span>Time</span>
                 <b>{formatTime(timeLeft)}</b>
               </div>
             )}
@@ -126,7 +126,6 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
               disabled={!canConfirm}
               onClick={() => onConfirm()}
             >
-              <Sparkles size={16} />
               <span className="tp-confirm-count">
                 Enter Arena ({selectedPickIds.length}/{requiredPicks})
               </span>
@@ -154,16 +153,16 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
         {/* Selected Order Dock */}
         <motion.section
           className="tp-order-dock"
-          aria-label="Selected Battle Order"
+          aria-label="Battle Order"
           initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={reducedMotion ? INSTANT_TRANSITION : { duration: 0.24, delay: 0.04, ease: GLIDE_EASE }}
         >
           <div className="tp-dock-header">
             <div className="tp-dock-title">
-              <Layers size={14} /> Selected Battle Order
+              Battle Order
               <span className="tp-dock-hint">
-                · {selectedPickIds.length > 0 ? 'Click any slot to remove' : 'Choose your opening lead'}
+                · {selectedPickIds.length > 0 ? 'Click a slot to remove' : 'Choose your opening lead'}
               </span>
             </div>
             <span className={`tp-dock-count ${isRosterFull ? 'complete' : ''}`}>
@@ -177,15 +176,12 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
           >
             {dockSlots.map(({ idx, label, isLead, pkmn }) => {
               const spec = pkmn ? POKEMON_ROSTER.find((s) => s.id === pkmn.speciesId) : undefined;
-              const primaryType = spec?.types[0] || 'Normal';
-              const typeColor = TYPE_COLORS[primaryType] || '#38bdf8';
               const isNextSlot = !pkmn && idx === selectedPickIds.length && !isWaitingForOpponentTeam;
 
               return (
                 <div
                   key={label}
                   className={`tp-dock-slot-shell ${isLead ? 'is-lead' : 'is-bench'} ${pkmn ? 'filled' : ''} ${isNextSlot ? 'is-next' : ''}`}
-                  style={pkmn ? { ['--tc' as string]: typeColor } : undefined}
                 >
                   <AnimatePresence mode="wait" initial={false}>
                     {pkmn ? (
@@ -197,9 +193,9 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
                         onClick={() => onTogglePick(pkmn.id)}
                         title={`Remove ${pkmn.nickname || spec?.name} from ${label}`}
                         aria-label={`Remove ${pkmn.nickname || spec?.name} from ${label}`}
-                        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82, y: 8 }}
+                        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.88, y: 6 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82, y: -6 }}
+                        exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.88, y: -4 }}
                         transition={reducedMotion ? INSTANT_TRANSITION : PUNCH_SPRING}
                       >
                         <div className="tp-dock-sprite-wrap">
@@ -258,8 +254,6 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
             const isPicked = pickIndex !== -1;
             const slotMeta = isPicked ? getSlotLabel(format, pickIndex) : null;
             const isLead = slotMeta?.isLead ?? false;
-            const primaryType = spec?.types[0] || 'Normal';
-            const typeColor = TYPE_COLORS[primaryType] || '#38bdf8';
             const cleanItem = getCleanItemName(pkmn.item);
 
             return (
@@ -269,18 +263,17 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
                 disabled={isWaitingForOpponentTeam}
                 aria-pressed={isPicked}
                 className={`tp-card ${isPicked ? 'picked' : ''} ${isLead ? 'lead' : ''} ${!isPicked && isRosterFull ? 'roster-full' : ''}`}
-                style={{ ['--tc' as string]: typeColor }}
                 onClick={() => onTogglePick(pkmn.id)}
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
                 animate={{
-                  opacity: !isPicked && isRosterFull ? 0.62 : 1,
+                  opacity: !isPicked && isRosterFull ? 0.58 : 1,
                   y: 0,
-                  scale: isPicked && !reducedMotion ? 1.012 : 1,
+                  scale: 1,
                 }}
                 whileHover={
                   reducedMotion || isWaitingForOpponentTeam
                     ? undefined
-                    : { opacity: 1, y: -4, scale: isPicked ? 1.02 : 1.01 }
+                    : { opacity: 1, y: -3 }
                 }
                 whileTap={
                   reducedMotion || isWaitingForOpponentTeam
@@ -292,24 +285,21 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
                     ? INSTANT_TRANSITION
                     : {
                         ...SNAP_SPRING,
-                        opacity: { duration: 0.2, delay: 0.02 * cardIndex, ease: GLIDE_EASE },
+                        opacity: { duration: 0.18, delay: 0.02 * cardIndex, ease: GLIDE_EASE },
                       }
                 }
               >
-                <div className="tp-card-glow" aria-hidden />
-                <div className="tp-card-accent" aria-hidden />
-
                 <AnimatePresence>
                   {isPicked && slotMeta && (
                     <motion.div
                       key={slotMeta.label}
                       className={`tp-slot-badge ${isLead ? 'lead' : 'bench'}`}
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: -4 }}
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.78, y: -4 }}
                       animate={{ opacity: 1, scale: 1, y: 0 }}
-                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: -4 }}
+                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.78, y: -4 }}
                       transition={reducedMotion ? INSTANT_TRANSITION : PUNCH_SPRING}
                     >
-                      <Check size={12} strokeWidth={3} />
+                      <span className="tp-slot-num">{slotMeta.orderNum}</span>
                       <span>{slotMeta.label}</span>
                     </motion.div>
                   )}
@@ -355,7 +345,8 @@ export const TeamPreview: React.FC<TeamPreviewProps> = ({
                         className="tp-move-pill"
                         style={{ ['--mc' as string]: TYPE_COLORS[mv.type] || '#64748b' }}
                       >
-                        {mv.name}
+                        <span className="tp-move-dot" aria-hidden />
+                        <span className="tp-move-text">{mv.name}</span>
                       </span>
                     );
                   })}

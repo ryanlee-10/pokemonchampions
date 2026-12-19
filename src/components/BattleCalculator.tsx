@@ -8,18 +8,18 @@ import { NATURES } from '../data/natures';
 import { TYPE_COLORS } from '../data/typeColors';
 import { calculateAllStats } from '../engine/statCalc';
 import { calculateDamageSpread, type CalcFieldConditions, type DamageSpreadResult } from '../engine/damageCalc';
-import { GLIDE_EASE, INSTANT_TRANSITION, PUNCH_SPRING, SNAP_SPRING } from '../motion/presets';
+import { INSTANT_TRANSITION, PUNCH_SPRING, SNAP_SPRING } from '../motion/presets';
 import { AnimatedNumber } from '../motion/useAnimatedNumber';
 import { useAppStore } from '../app/store';
 import '../styles/calculator.css';
 import {
-  Calculator,
   Swords,
   Shield,
   Users,
   Search,
   Check,
   Plus,
+  Minus,
   ArrowLeftRight,
   Zap
 } from 'lucide-react';
@@ -55,6 +55,46 @@ const STAT_DISPLAY_NAMES: Record<StatKey, string> = {
   spDef: 'SpD',
   speed: 'Spe'
 };
+
+interface StatStageStepperProps {
+  label: string;
+  value: number;
+  onChange: (next: number) => void;
+}
+
+const StatStageStepper: React.FC<StatStageStepperProps> = ({ label, value, onChange }) => (
+  <div className="calc-stepper-item">
+    <span className="calc-stepper-label">{label}</span>
+    <div className="calc-stepper" role="group" aria-label={`${label} stage`}>
+      <button
+        type="button"
+        className="calc-stepper-btn"
+        disabled={value <= -6}
+        onClick={() => onChange(Math.max(-6, value - 1))}
+        aria-label={`Decrease ${label}`}
+      >
+        <Minus size={11} />
+      </button>
+      <button
+        type="button"
+        className={`calc-stepper-val tnum ${value > 0 ? 'pos' : value < 0 ? 'neg' : 'zero'}`}
+        onClick={() => onChange(0)}
+        title="Click to reset stage to 0"
+      >
+        {value > 0 ? `+${value}` : value}
+      </button>
+      <button
+        type="button"
+        className="calc-stepper-btn"
+        disabled={value >= 6}
+        onClick={() => onChange(Math.min(6, value + 1))}
+        aria-label={`Increase ${label}`}
+      >
+        <Plus size={11} />
+      </button>
+    </div>
+  </div>
+);
 
 export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam = [] }) => {
   const [calcMode, setCalcMode] = useState<'1v1' | 'MULTI'>('1v1');
@@ -389,9 +429,6 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
   const damageSpreadWidthPct = Math.max(0, maxDamagePctClamped - minDamagePctClamped);
   const koRollCount = singleCalcResult.rolls.filter((r) => r >= defMaxHp).length;
   const gaugeTransition = reducedMotion ? INSTANT_TRANSITION : SNAP_SPRING;
-  const hpBarTransition = reducedMotion
-    ? INSTANT_TRANSITION
-    : { duration: 0.28, ease: GLIDE_EASE };
 
   const gaugeTone: 'ohko' | '2hko' | 'safe' =
     singleCalcResult.maxPercent >= 100 ? 'ohko' : singleCalcResult.maxPercent >= 50 ? '2hko' : 'safe';
@@ -410,15 +447,13 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
 
   const verdictTier = getVerdictTier(singleCalcResult.koVerdict);
   const isGuaranteedOhko = singleCalcResult.koVerdict === 'Guaranteed OHKO';
-  const hpRemBand = remMaxPct <= 0 ? 'zero' : remMaxPct < 25 ? 'low' : remMaxPct < 50 ? 'mid' : 'ok';
 
   return (
     <div className="calc-root">
       {/* Top Header */}
       <div className="calc-topbar">
         <div className="calc-title-group">
-          <Calculator size={20} className="calc-title-icon" />
-          <h2 className="calc-title">Regulation M-C Damage Calculator</h2>
+          <h2 className="calc-title">Damage Calculator</h2>
         </div>
 
         <div className="calc-topbar-controls">
@@ -486,7 +521,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
           <div className={`calc-sticky-verdict ${isGuaranteedOhko ? 'is-ohko' : ''}`}>
             <div className="calc-verdict-top">
               <div className="calc-matchup-meta">
-                <span className="calc-eyebrow">Damage Calculation · {format}</span>
+                <span className="calc-eyebrow">{format} · Lv. 50</span>
                 <h3 className="calc-matchup-headline">
                   {attackerSpecies.name}’s {activeMove.name}
                 </h3>
@@ -559,148 +594,92 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                 <span>100% (OHKO)</span>
               </div>
             </div>
+
+            {/* Compact Remaining HP + Inline 16 Damage Rolls */}
+            <div className="calc-verdict-footer">
+              <span className="calc-rem-summary tnum">
+                Remaining: <b>{remMinHp}–{remMaxHp}</b> / {defMaxHp} HP ({remMinPct}%–{remMaxPct}%)
+              </span>
+              <div className="calc-rolls-inline" aria-label="16 damage rolls">
+                <span className="calc-rolls-prefix">Rolls:</span>
+                {singleCalcResult.rolls.map((roll, idx) => {
+                  const isKo = roll >= defMaxHp;
+                  return (
+                    <span key={idx} className={`calc-roll-num tnum ${isKo ? 'is-ko' : ''}`}>
+                      {roll}{idx < singleCalcResult.rolls.length - 1 ? ',' : ''}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
-          {/* TELEMETRY GRID: HP Impact & Rolls + Conditions & Learnset */}
-          <div className="calc-telemetry-grid">
-            <div className="calc-panel">
-              {/* Defender HP Interactive Bar Gauge */}
-              <div className="calc-subcard">
-                <div className="calc-row-between">
-                  <span className="calc-section-label">Defender HP Impact</span>
-                  <span className="calc-mono-muted tnum">{defMaxHp} Max HP</span>
-                </div>
-
-                <div className="calc-hp-track">
-                  <motion.div
-                    initial={false}
-                    animate={{ width: `${Math.max(0, Math.min(100, remMaxPct))}%` }}
-                    transition={hpBarTransition}
-                    className={`calc-hp-rem ${hpRemBand}`}
-                  />
-                  <motion.div
-                    initial={false}
-                    animate={{
-                      left: `${Math.max(0, Math.min(100, remMinPct))}%`,
-                      width: `${Math.max(0, Math.min(100, remMaxPct - remMinPct))}%`,
-                    }}
-                    transition={hpBarTransition}
-                    className="calc-hp-chunk"
-                  />
-                </div>
-
-                <div className="calc-row-between">
-                  <span className="calc-mono-muted">Remaining after hit:</span>
-                  <span className="calc-mono-gold tnum">
-                    {remMinHp} – {remMaxHp} HP ({remMinPct}% – {remMaxPct}%)
-                  </span>
-                </div>
-              </div>
-
-              {/* 16 Discrete Damage Rolls */}
-              <div className="calc-subcard">
-                <div className="calc-row-between">
-                  <span className="calc-section-label">16 Discrete Damage Rolls</span>
-                  <span className="calc-ko-hint">Emerald = KOs Target</span>
-                </div>
-                <div className="calc-rolls-grid">
-                  {singleCalcResult.rolls.map((roll, idx) => {
-                    const isKo = roll >= defMaxHp;
-                    return (
-                      <div key={idx} className={`calc-roll-cell tnum ${isKo ? 'is-ko' : ''}`}>
-                        {roll}
-                      </div>
-                    );
-                  })}
-                </div>
+          {/* SLIM HORIZONTAL FIELD CONDITIONS BAR */}
+          <div className="calc-conditions-bar" role="region" aria-label="Battle conditions">
+            <div className="calc-cond-group">
+              <span className="calc-cond-group-label">Weather</span>
+              <div className="calc-cond-row">
+                {(['None', 'Sun', 'Rain', 'Sandstorm', 'Snow'] as const).map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => setField({ ...field, weather: w === 'None' ? undefined : w })}
+                    className={`calc-cond-btn ${
+                      field.weather === w || (!field.weather && w === 'None') ? 'active-signal' : ''
+                    }`}
+                  >
+                    {w}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="calc-panel">
-              {/* Environmental / Field Conditions */}
-              <div className="calc-subcard">
-                <span className="calc-section-label">Battle Conditions &amp; Weather</span>
-                <div className="calc-cond-row">
-                  {(['None', 'Sun', 'Rain', 'Sandstorm', 'Snow'] as const).map((w) => (
-                    <button
-                      key={w}
-                      type="button"
-                      onClick={() => setField({ ...field, weather: w === 'None' ? undefined : w })}
-                      className={`calc-cond-btn ${
-                        field.weather === w || (!field.weather && w === 'None') ? 'active-signal' : ''
-                      }`}
-                    >
-                      {w}
-                    </button>
-                  ))}
-                </div>
+            <div className="calc-cond-divider" aria-hidden />
 
-                <div className="calc-cond-row">
-                  {(['None', 'Electric', 'Grassy', 'Psychic', 'Misty'] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setField({ ...field, terrain: t === 'None' ? undefined : t })}
-                      className={`calc-cond-btn ${
-                        field.terrain === t || (!field.terrain && t === 'None') ? 'active-emerald' : ''
-                      }`}
-                    >
-                      {t} Terrain
-                    </button>
-                  ))}
-                </div>
-
-                <div className="calc-cond-row">
+            <div className="calc-cond-group">
+              <span className="calc-cond-group-label">Terrain</span>
+              <div className="calc-cond-row">
+                {(['None', 'Electric', 'Grassy', 'Psychic', 'Misty'] as const).map((t) => (
                   <button
+                    key={t}
                     type="button"
-                    onClick={() => setField({ ...field, reflect: !field.reflect })}
-                    className={`calc-cond-btn flex-one ${field.reflect ? 'active-gold' : ''}`}
+                    onClick={() => setField({ ...field, terrain: t === 'None' ? undefined : t })}
+                    className={`calc-cond-btn ${
+                      field.terrain === t || (!field.terrain && t === 'None') ? 'active-emerald' : ''
+                    }`}
                   >
-                    Reflect
+                    {t}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setField({ ...field, lightScreen: !field.lightScreen })}
-                    className={`calc-cond-btn flex-one ${field.lightScreen ? 'active-signal' : ''}`}
-                  >
-                    Light Screen
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setField({ ...field, auroraVeil: !field.auroraVeil })}
-                    className={`calc-cond-btn flex-one ${field.auroraVeil ? 'active-signal' : ''}`}
-                  >
-                    Aurora Veil
-                  </button>
-                </div>
+                ))}
               </div>
+            </div>
 
-              {/* Other moves comparison */}
-              <div className="calc-subcard">
-                <span className="calc-section-label">All Learnset Attacks vs. this Spread</span>
-                <div className="calc-learnset-list">
-                  {attackerMovesetResults.map(({ move, result }) => (
-                    <button
-                      key={move.id}
-                      type="button"
-                      onClick={() => setSelectedMoveId(move.id)}
-                      className={`calc-learnset-item ${selectedMoveId === move.id ? 'active' : ''}`}
-                    >
-                      <div>
-                        <div className="calc-learnset-name">{move.name}</div>
-                        <div className="calc-learnset-meta">{move.type} · {move.category}</div>
-                      </div>
-                      <div>
-                        <div className="calc-learnset-pct tnum">
-                          {result.minPercent}% – {result.maxPercent}%
-                        </div>
-                        <div className={`calc-verdict-text tier-${getVerdictTier(result.koVerdict)}`}>
-                          {result.koVerdict}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
+            <div className="calc-cond-divider" aria-hidden />
+
+            <div className="calc-cond-group">
+              <span className="calc-cond-group-label">Screens</span>
+              <div className="calc-cond-row">
+                <button
+                  type="button"
+                  onClick={() => setField({ ...field, reflect: !field.reflect })}
+                  className={`calc-cond-btn ${field.reflect ? 'active-gold' : ''}`}
+                >
+                  Reflect
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setField({ ...field, lightScreen: !field.lightScreen })}
+                  className={`calc-cond-btn ${field.lightScreen ? 'active-signal' : ''}`}
+                >
+                  Light Screen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setField({ ...field, auroraVeil: !field.auroraVeil })}
+                  className={`calc-cond-btn ${field.auroraVeil ? 'active-signal' : ''}`}
+                >
+                  Aurora Veil
+                </button>
               </div>
             </div>
           </div>
@@ -841,33 +820,12 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
 
               {/* Stat Stage Boosts */}
               <div className="calc-subcard">
-                <span className="calc-section-label">Attacker Stat Boosts</span>
-                <div className="calc-boost-grid">
-                  {(
-                    [
-                      { label: 'Atk Stage', val: attackerAtkStage, set: setAttackerAtkStage },
-                      { label: 'SpA Stage', val: attackerSpAtkStage, set: setAttackerSpAtkStage },
-                      { label: 'Def Stage', val: attackerDefStage, set: setAttackerDefStage },
-                      { label: 'SpD Stage', val: attackerSpDefStage, set: setAttackerSpDefStage },
-                    ] as const
-                  ).map((stage) => (
-                    <div key={stage.label}>
-                      <div className="calc-boost-head">
-                        <span>{stage.label}</span>
-                        <span className={`calc-boost-val tnum ${stage.val > 0 ? 'pos' : stage.val < 0 ? 'neg' : 'zero'}`}>
-                          {stage.val > 0 ? `+${stage.val}` : stage.val}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-6}
-                        max={6}
-                        value={stage.val}
-                        onChange={(e) => stage.set(Number(e.target.value))}
-                        className="calc-range"
-                      />
-                    </div>
-                  ))}
+                <span className="calc-section-label">Stat boosts</span>
+                <div className="calc-stepper-grid">
+                  <StatStageStepper label="Atk" value={attackerAtkStage} onChange={setAttackerAtkStage} />
+                  <StatStageStepper label="SpA" value={attackerSpAtkStage} onChange={setAttackerSpAtkStage} />
+                  <StatStageStepper label="Def" value={attackerDefStage} onChange={setAttackerDefStage} />
+                  <StatStageStepper label="SpD" value={attackerSpDefStage} onChange={setAttackerSpDefStage} />
                 </div>
               </div>
 
@@ -940,6 +898,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                       value={attackerEvs[stat]}
                       onChange={(e) => handleSetAttackerEv(stat, Number(e.target.value))}
                       className="calc-range"
+                      style={{ ['--fill-pct' as string]: `${(attackerEvs[stat] / 32) * 100}%` }}
                     />
                     <input
                       type="number"
@@ -1158,33 +1117,12 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
 
               {/* Defender Stat Stages */}
               <div className="calc-subcard">
-                <span className="calc-section-label">Defender Stat Boosts</span>
-                <div className="calc-boost-grid">
-                  {(
-                    [
-                      { label: 'Atk Stage', val: defenderAtkStage, set: setDefenderAtkStage },
-                      { label: 'SpA Stage', val: defenderSpAtkStage, set: setDefenderSpAtkStage },
-                      { label: 'Def Stage', val: defenderDefStage, set: setDefenderDefStage },
-                      { label: 'SpD Stage', val: defenderSpDefStage, set: setDefenderSpDefStage },
-                    ] as const
-                  ).map((stage) => (
-                    <div key={stage.label}>
-                      <div className="calc-boost-head">
-                        <span>{stage.label}</span>
-                        <span className={`calc-boost-val tnum ${stage.val > 0 ? 'pos' : stage.val < 0 ? 'neg' : 'zero'}`}>
-                          {stage.val > 0 ? `+${stage.val}` : stage.val}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-6}
-                        max={6}
-                        value={stage.val}
-                        onChange={(e) => stage.set(Number(e.target.value))}
-                        className="calc-range"
-                      />
-                    </div>
-                  ))}
+                <span className="calc-section-label">Stat boosts</span>
+                <div className="calc-stepper-grid">
+                  <StatStageStepper label="Atk" value={defenderAtkStage} onChange={setDefenderAtkStage} />
+                  <StatStageStepper label="SpA" value={defenderSpAtkStage} onChange={setDefenderSpAtkStage} />
+                  <StatStageStepper label="Def" value={defenderDefStage} onChange={setDefenderDefStage} />
+                  <StatStageStepper label="SpD" value={defenderSpDefStage} onChange={setDefenderSpDefStage} />
                 </div>
               </div>
 
@@ -1256,6 +1194,7 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                       value={defenderEvs[stat]}
                       onChange={(e) => handleSetDefenderEv(stat, Number(e.target.value))}
                       className="calc-range"
+                      style={{ ['--fill-pct' as string]: `${(defenderEvs[stat] / 32) * 100}%` }}
                     />
                     <input
                       type="number"
@@ -1282,6 +1221,34 @@ export const BattleCalculator: React.FC<BattleCalculatorProps> = ({ playerTeam =
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* All Learnset Attacks Comparison (full-width 2-col grid below builders) */}
+          <div className="calc-panel">
+            <span className="calc-section-label">All Learnset Attacks vs. this Spread</span>
+            <div className="calc-learnset-grid">
+              {attackerMovesetResults.map(({ move, result }) => (
+                <button
+                  key={move.id}
+                  type="button"
+                  onClick={() => setSelectedMoveId(move.id)}
+                  className={`calc-learnset-item ${selectedMoveId === move.id ? 'active' : ''}`}
+                >
+                  <div>
+                    <div className="calc-learnset-name">{move.name}</div>
+                    <div className="calc-learnset-meta">{move.type} · {move.category}</div>
+                  </div>
+                  <div>
+                    <div className="calc-learnset-pct tnum">
+                      {result.minPercent}% – {result.maxPercent}%
+                    </div>
+                    <div className={`calc-verdict-text tier-${getVerdictTier(result.koVerdict)}`}>
+                      {result.koVerdict}
+                    </div>
+                  </div>
+                </button>
+              ))}
             </div>
           </div>
         </div>

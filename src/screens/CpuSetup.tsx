@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Bot, Brain, Cpu, Crown, Sparkles, Swords, Users, Shield, Zap, Play, Wrench, FileText, X } from 'lucide-react';
+import { Brain, Cpu, Crown, Sparkles, Swords, Users, Play, Wrench, FileText, X } from 'lucide-react';
 import type { BattleFormat, CustomPokemon, PlayerTeam } from '../types/pokemon';
 import { POKEMON_ROSTER } from '../data/pokemonRoster';
 import { HELD_ITEMS } from '../data/items';
@@ -125,10 +125,6 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
             <p>Regulation Set M-C · Simulate Singles or Official VGC Doubles matches</p>
           </div>
         </div>
-
-        <div className="arena-header-badge">
-          <Bot size={15} /> Regulation M-C
-        </div>
       </motion.header>
 
       {/* Main 2-Column Panoramic Layout */}
@@ -141,8 +137,7 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
           transition={reducedMotion ? INSTANT_TRANSITION : BROADCAST_SPRING}
         >
           <div className="arena-panel-title">
-            <h2><Swords size={18} /> Choose Battle Format</h2>
-            <span className="arena-panel-kicker">STEP 1 OF 2</span>
+            <h2><Swords size={17} /> Battle Format</h2>
           </div>
 
           <div className="format-select-grid" role="group" aria-label="Battle Format">
@@ -213,7 +208,7 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
           <div className="cpu-ai-section">
             <div className="cpu-ai-header">
               <div className="cpu-ai-label">
-                <Brain size={14} /> CPU Opponent &amp; AI Mode
+                <Brain size={15} /> Opponent &amp; AI
               </div>
               <div className="cpu-diff-toggle" role="group" aria-label="CPU AI Difficulty">
                 {CPU_DIFFICULTIES.map((tier) => {
@@ -294,22 +289,6 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
               })}
             </div>
           </div>
-
-          {/* Rules Strip */}
-          <div className="arena-rules-wrap">
-            <div className="arena-rules-label">
-              Battle Environment Specifications
-            </div>
-            <div className="battle-rules-strip">
-              <div className="rule-chip highlight"><Zap size={13} /> Level 50 Auto-Scaled</div>
-              <div className="rule-chip"><Shield size={13} /> Mega Evolution Active</div>
-              <div className="rule-chip">Dynamic Weather &amp; Terrains</div>
-              <div className="rule-chip highlight">
-                {selectedFormat === 'Singles' ? 'Bring 6, Pick 3' : 'Bring 6, Pick 4'}
-              </div>
-              <div className="rule-chip">Regulation M-C Ruleset</div>
-            </div>
-          </div>
         </motion.div>
 
         {/* Right Column: Deployed Team & Match Launch */}
@@ -324,7 +303,7 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
           }
         >
           <div className="arena-panel-title">
-            <h2><Users size={18} /> Deployed Battle Party</h2>
+            <h2><Users size={17} /> Your Party</h2>
             <div className="team-header-controls">
               {teams.length > 0 && onSelectTeamIdx && (
                 <select
@@ -393,24 +372,19 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
             )}
           </div>
 
-          {/* Item clause status */}
-          <div className="arena-clause-wrap">
-            {isItemClauseValid ? (
-              <div className="item-clause-badge">
-                <span>✓</span> Item Clause Validated (All Pokémon hold unique items)
-              </div>
-            ) : (
+          {/* Show Item Clause banner only when invalid */}
+          {!isItemClauseValid && (
+            <div className="arena-clause-wrap">
               <div className="item-clause-badge invalid">
-                <span>⚠️</span> Duplicate item detected ({duplicateItemLabels.join(', ')}). Unique items required for ranked play.
+                <span>Duplicate item detected ({duplicateItemLabels.join(', ')}). Unique items required for ranked play.</span>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* CPU Opponent Preview Box */}
+          {/* Sprite-forward CPU Opponent Preview */}
           <div className="opponent-preview-box archetype-preview">
             <div className="opponent-preview-header">
               <div className="opponent-preview-left">
-                <div className="opponent-avatar">🤖</div>
                 <div>
                   <h4>{activeArchetype.name}</h4>
                   <p>{activeArchetype.tagline}</p>
@@ -449,11 +423,11 @@ export const CpuSetup: React.FC<CpuSetupProps> = ({
           {/* Launch Button */}
           <button
             type="button"
-            className={`arena-launch-btn ${selectedFormat === 'Singles' ? 'gold-theme' : ''}`}
+            className="arena-launch-btn"
             onClick={() => onStart(selectedFormat)}
           >
-            <Play size={18} fill="currentColor" />
-            ENTER BATTLE ARENA ({selectedFormat.toUpperCase()})
+            <Play size={17} fill="currentColor" />
+            Start {selectedFormat} Battle
           </button>
         </motion.div>
       </div>

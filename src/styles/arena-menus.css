@@ -10,10 +10,7 @@
   padding: 24px 36px 28px;
   overflow-y: auto;
   overflow-x: hidden;
-  background:
-    radial-gradient(960px 560px at 14% 4%, rgba(29, 111, 214, 0.08), transparent 62%),
-    radial-gradient(760px 520px at 88% 96%, rgba(245, 185, 66, 0.05), transparent 62%),
-    var(--surface-0, #f3f1ec);
+  background: var(--surface-0, #f3f1ec);
   color: var(--ink-primary, #14171f);
   font-family: var(--font-display, 'Outfit', -apple-system, sans-serif);
   isolation: isolate;
@@ -174,10 +171,10 @@
 }
 
 .arena-panel-title h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: -0.01em;
+  text-transform: none;
   color: var(--ink-primary, #14171f);
   display: flex;
   align-items: center;
@@ -307,7 +304,7 @@
 
 .format-box-card.active-orange .format-badge-sub {
   background: rgba(245, 185, 66, 0.22);
-  color: #fef3c7;
+  color: #92400e;
 }
 
 .format-box-mascot {
@@ -545,8 +542,8 @@
 
 .mon-slot-item {
   font-size: 11px;
-  font-weight: 700;
-  color: var(--accent-signal, #e03a3e);
+  font-weight: 600;
+  color: var(--ink-secondary, #4c5566);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -644,15 +641,15 @@
   background: #e03a3e;
   color: #ffffff;
   font-size: 16px;
-  font-weight: 900;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-transform: none;
   cursor: pointer;
-  box-shadow: 0 12px 28px rgba(29, 111, 214, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  box-shadow: 0 10px 24px rgba(224, 58, 62, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.28);
   transition:
     transform 0.18s var(--ease-glide),
     box-shadow 0.2s var(--ease-glide),
-    filter 0.18s var(--ease-glide);
+    background-color 0.18s var(--ease-glide);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -661,8 +658,8 @@
 
 .arena-launch-btn:hover {
   transform: translate3d(0, -2px, 0);
-  box-shadow: 0 16px 34px rgba(29, 111, 214, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.5);
-  filter: brightness(1.05);
+  background: #c82d31;
+  box-shadow: 0 14px 28px rgba(224, 58, 62, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .arena-launch-btn:active {
@@ -1169,12 +1166,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-mono, monospace);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--ink-secondary, #4c5566);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-family: var(--font-display, 'Outfit', sans-serif);
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink-primary, #14171f);
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .cpu-ai-label svg {
@@ -1498,25 +1495,25 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 6px 4px;
+  gap: 3px;
+  padding: 8px 4px;
   border-radius: var(--radius-sm, 10px);
-  background: var(--surface-0, #f3f1ec);
+  background: var(--surface-1, #ffffff);
   border: 1px solid var(--border-hairline, rgba(20, 23, 31, 0.08));
   transition: transform 0.2s var(--ease-glide), background-color 0.18s ease, border-color 0.18s ease;
 }
 
 .opponent-mini-mon:hover {
   transform: translate3d(0, -2px, 0);
-  background: var(--surface-3, #e0dcd1);
-  border-color: rgba(29, 111, 214, 0.35);
+  background: var(--surface-0, #f3f1ec);
+  border-color: var(--border-default, rgba(20, 23, 31, 0.14));
 }
 
 .opponent-mini-mon img {
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   object-fit: contain;
-  filter: drop-shadow(0 3px 6px rgba(20, 23, 31, 0.11));
+  filter: drop-shadow(0 3px 6px rgba(20, 23, 31, 0.12));
   transition: transform 0.22s var(--ease-glide);
 }
 

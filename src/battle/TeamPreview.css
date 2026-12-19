@@ -1,22 +1,50 @@
 /* ============================================================
-   TEAM PREVIEW — SELECTED ORDER DOCK & ENHANCED PICK CARDS
+   TEAM PREVIEW — CLEAN DAYLIGHT PICK SCREEN
    (Loaded after battleview.css in TeamPreview.tsx)
    ============================================================ */
 
 .tp-root {
-  padding: 20px 24px 36px;
+  background: var(--surface-0, #f3f1ec);
+  color: var(--ink-primary, #14171f);
+  padding: 20px 28px 36px;
+}
+
+.tp-bg-glow {
+  background:
+    radial-gradient(ellipse 70% 42% at 50% 0%, rgba(255, 255, 255, 0.72), transparent 68%),
+    radial-gradient(ellipse 50% 35% at 88% 92%, rgba(224, 220, 209, 0.45), transparent 65%);
 }
 
 .tp-shell {
+  max-width: 1180px;
   gap: 16px;
 }
 
-/* Header polish & tabular-nums */
+/* Header integrated directly on chalk canvas */
 .tp-header {
-  background: var(--surface-1, #ffffff);
-  border: 1px solid var(--border-default, rgba(20, 23, 31, 0.14));
-  box-shadow: var(--specular-top), var(--shadow-card);
-  padding: 14px 20px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 4px 0 8px;
+}
+
+.tp-kicker {
+  font-family: var(--font-display, 'Outfit', sans-serif);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--ink-secondary, #4c5566);
+  margin-bottom: 2px;
+}
+
+.tp-title-block h1 {
+  color: var(--ink-primary, #14171f);
+  font-size: clamp(22px, 2.5vw, 28px);
+}
+
+.tp-title-block p {
+  color: var(--ink-secondary, #4c5566);
 }
 
 .tp-header .bv-timer b,
@@ -26,18 +54,41 @@
   font-variant-numeric: tabular-nums;
 }
 
+.tp-confirm-btn {
+  padding: 11px 20px;
+  border-radius: var(--radius-sm, 10px);
+  font: 700 13.5px/1 var(--font-display, 'Outfit', sans-serif);
+  letter-spacing: 0;
+  text-transform: none;
+  background: var(--surface-2, #eae7df);
+  border: 1px solid var(--border-default, rgba(20, 23, 31, 0.14));
+  color: var(--ink-muted, #727c8f);
+}
+
+.tp-confirm-btn.ready {
+  background: #e03a3e;
+  border-color: #b9272b;
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(224, 58, 62, 0.24);
+}
+
+.tp-confirm-btn.ready:hover {
+  background: #c82d31;
+  border-color: #a32024;
+  filter: none;
+  transform: translateY(-1px);
+}
+
 /* ============================================================
-   SELECTED ORDER DOCK (LEAD #1, LEAD #2, BENCH #1, BENCH #2)
+   BATTLE ORDER DOCK
    ============================================================ */
 .tp-order-dock {
   position: relative;
   border-radius: var(--radius-lg, 18px);
   padding: 14px 18px 16px;
-  background:
-    radial-gradient(560px 180px at 15% 0%, rgba(29, 111, 214, 0.08), transparent 70%),
-    var(--surface-1, #ffffff);
+  background: var(--surface-1, #ffffff);
   border: 1px solid var(--border-default, rgba(20, 23, 31, 0.14));
-  box-shadow: var(--specular-top), var(--shadow-card);
+  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -55,45 +106,35 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 11.5px;
+  font-family: var(--font-display, 'Outfit', sans-serif);
+  font-size: 13.5px;
   font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--ink-primary, #14171f);
 }
 
-.tp-dock-title svg {
-  color: var(--accent-signal, #e03a3e);
-}
-
 .tp-dock-hint {
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--ink-secondary, #4c5566);
 }
 
 .tp-dock-count {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-xs, 6px);
+  padding: 3px 10px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  background: var(--surface-2, #eae7df);
+  background: var(--surface-0, #f3f1ec);
   border: 1px solid var(--border-hairline, rgba(20, 23, 31, 0.08));
   color: var(--ink-secondary, #4c5566);
-  transition:
-    background-color 0.2s var(--ease-glide),
-    border-color 0.2s var(--ease-glide),
-    color 0.2s var(--ease-glide);
 }
 
 .tp-dock-count.complete {
-  background: rgba(52, 211, 153, 0.15);
-  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(19, 138, 91, 0.12);
+  border-color: rgba(19, 138, 91, 0.35);
   color: var(--accent-emerald, #138a5b);
 }
 
@@ -106,38 +147,34 @@
 .tp-dock-slot-shell {
   position: relative;
   min-width: 0;
-  min-height: 74px;
+  min-height: 70px;
   border-radius: var(--radius-md, 14px);
   border: 1px dashed var(--border-default, rgba(20, 23, 31, 0.14));
   background: var(--surface-0, #f3f1ec);
   display: flex;
   align-items: stretch;
   overflow: hidden;
-  transition:
-    border-color 0.2s var(--ease-glide),
-    background-color 0.2s var(--ease-glide),
-    box-shadow 0.22s var(--ease-glide);
+  transition: border-color 0.18s var(--ease-glide), background-color 0.18s var(--ease-glide);
 }
 
 .tp-dock-slot-shell.is-lead {
-  border-color: rgba(29, 111, 214, 0.28);
+  border-color: rgba(29, 111, 214, 0.34);
 }
 
 .tp-dock-slot-shell.is-next {
-  border-color: rgba(29, 111, 214, 0.68);
-  background: rgba(29, 111, 214, 0.08);
-  box-shadow: inset 0 0 14px rgba(29, 111, 214, 0.08);
+  border-color: #1d6fd6;
+  background: rgba(29, 111, 214, 0.06);
 }
 
 .tp-dock-slot-shell.filled {
   border-style: solid;
-  border-color: color-mix(in srgb, var(--tc, #1d6fd6) 70%, rgba(255, 255, 255, 0.22));
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--tc, #1d6fd6) 18%, var(--surface-2, #eae7df)),
-    var(--surface-0, #f3f1ec)
-  );
-  box-shadow: 0 2px 8px rgba(20, 23, 31, 0.08);
+  border-color: var(--border-default, rgba(20, 23, 31, 0.14));
+  background: var(--surface-1, #ffffff);
+  box-shadow: 0 2px 6px rgba(20, 23, 31, 0.05);
+}
+
+.tp-dock-slot-shell.filled.is-lead {
+  border-color: rgba(29, 111, 214, 0.55);
 }
 
 .tp-dock-empty {
@@ -152,38 +189,35 @@
 .tp-dock-tag {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   width: fit-content;
   padding: 2px 8px;
-  border-radius: var(--radius-xs, 6px);
-  font-family: var(--font-mono, monospace);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  border-radius: 999px;
+  font-family: var(--font-display, 'Outfit', sans-serif);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .tp-dock-tag.lead {
-  background: rgba(29, 111, 214, 0.16);
-  border: 1px solid rgba(29, 111, 214, 0.45);
-  color: #1d4ed8;
+  background: rgba(29, 111, 214, 0.12);
+  color: #1558b0;
 }
 
 .tp-dock-tag.bench {
-  background: rgba(148, 163, 184, 0.14);
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: var(--surface-2, #eae7df);
   color: var(--ink-secondary, #4c5566);
 }
 
 .tp-dock-placeholder {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-muted, #727c8f);
   padding-left: 2px;
 }
 
 .tp-dock-slot-shell.is-next .tp-dock-placeholder {
-  color: #1d6fd6;
+  color: #1558b0;
 }
 
 .tp-dock-filled-btn {
@@ -191,24 +225,23 @@
   border: 0;
   background: transparent;
   color: var(--ink-primary, #14171f);
-  padding: 8px 11px;
+  padding: 8px 10px;
   display: flex;
   align-items: center;
   gap: 10px;
   text-align: left;
   cursor: pointer;
   font-family: inherit;
-  position: relative;
   min-width: 0;
   transition: background-color 0.16s var(--ease-glide);
 }
 
 .tp-dock-filled-btn:hover:not(:disabled) {
-  background: rgba(20, 23, 31, 0.045);
+  background: var(--surface-0, #f3f1ec);
 }
 
 .tp-dock-filled-btn:focus-visible {
-  outline: 2px solid var(--accent-signal, #e03a3e);
+  outline: 2px solid #1d6fd6;
   outline-offset: -2px;
   border-radius: 13px;
 }
@@ -218,26 +251,22 @@
 }
 
 .tp-dock-sprite-wrap {
-  width: 48px;
-  height: 48px;
+  width: 46px;
+  height: 46px;
   border-radius: var(--radius-sm, 10px);
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  background: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--tc, #1d6fd6) 24%, rgba(20, 23, 31, 0.045)),
-    var(--surface-0, #f3f1ec)
-  );
-  border: 1px solid color-mix(in srgb, var(--tc, #1d6fd6) 40%, var(--border-hairline));
+  background: var(--surface-0, #f3f1ec);
+  border: 1px solid var(--border-hairline, rgba(20, 23, 31, 0.08));
 }
 
 .tp-dock-sprite-wrap img {
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   object-fit: contain;
-  filter: drop-shadow(0 3px 6px rgba(20, 23, 31, 0.16));
-  transition: transform 0.2s var(--ease-glide);
+  filter: drop-shadow(0 2px 4px rgba(20, 23, 31, 0.14));
+  transition: transform 0.18s var(--ease-glide);
 }
 
 .tp-dock-filled-btn:hover:not(:disabled) .tp-dock-sprite-wrap img {
@@ -268,23 +297,19 @@
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  background: var(--surface-2, #eae7df);
-  border: 1px solid var(--border-hairline, rgba(20, 23, 31, 0.08));
-  color: var(--ink-secondary, #4c5566);
-  transition:
-    background-color 0.16s var(--ease-glide),
-    border-color 0.16s var(--ease-glide),
-    color 0.16s var(--ease-glide);
+  background: transparent;
+  border: 0;
+  color: var(--ink-muted, #727c8f);
+  transition: background-color 0.15s, color 0.15s;
 }
 
 .tp-dock-filled-btn:hover:not(:disabled) .tp-dock-remove {
-  background: rgba(251, 86, 115, 0.2);
-  border-color: rgba(251, 86, 115, 0.55);
+  background: rgba(217, 45, 75, 0.12);
   color: #b91c1c;
 }
 
 /* ============================================================
-   6-POKÉMON PICK GRID & TYPE-GLOW CARDS
+   6-POKÉMON PICK GRID (CLEAN PAPER CARDS)
    ============================================================ */
 .tp-grid {
   display: grid;
@@ -297,60 +322,43 @@
   width: 100%;
   text-align: left;
   cursor: pointer;
-  padding: 15px 16px;
+  padding: 16px;
   border-radius: var(--radius-lg, 18px);
-  background:
-    radial-gradient(
-      240px 140px at 0% 0%,
-      color-mix(in srgb, var(--tc, #1d6fd6) 12%, transparent),
-      transparent 72%
-    ),
-    var(--surface-1, #ffffff);
-  border: 1px solid var(--border-default, rgba(20, 23, 31, 0.14));
-  box-shadow: var(--specular-top), var(--shadow-card);
+  background: var(--surface-1, #ffffff);
+  border: 2px solid var(--border-hairline, rgba(20, 23, 31, 0.08));
+  box-shadow: var(--shadow-card);
   color: var(--ink-primary, #14171f);
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 12px;
   overflow: hidden;
   transition:
-    border-color 0.2s var(--ease-glide),
-    box-shadow 0.22s var(--ease-glide),
-    background 0.22s var(--ease-glide),
-    opacity 0.2s ease;
+    border-color 0.18s var(--ease-glide),
+    box-shadow 0.18s var(--ease-glide),
+    background 0.18s var(--ease-glide),
+    opacity 0.18s ease;
 }
 
 .tp-card:focus-visible {
-  outline: 2px solid var(--tc, #1d6fd6);
+  outline: 2px solid #1d6fd6;
   outline-offset: 2px;
 }
 
 .tp-card:hover {
-  transform: none;
-  border-color: color-mix(in srgb, var(--tc, #1d6fd6) 78%, #ffffff);
-  box-shadow:
-    0 14px 32px rgba(20, 23, 31, 0.11),
-    0 0 24px color-mix(in srgb, var(--tc, #1d6fd6) 28%, transparent);
+  border-color: var(--border-strong, rgba(20, 23, 31, 0.24));
+  box-shadow: 0 10px 24px rgba(20, 23, 31, 0.08);
 }
 
 .tp-card.picked {
-  border-color: color-mix(in srgb, var(--tc, #1d6fd6) 88%, #ffffff);
-  background:
-    radial-gradient(
-      260px 160px at 10% 0%,
-      color-mix(in srgb, var(--tc, #1d6fd6) 22%, transparent),
-      transparent 75%
-    ),
-    linear-gradient(145deg, color-mix(in srgb, var(--tc, #1d6fd6) 14%, var(--surface-2, #eae7df)), var(--surface-0, #f3f1ec));
-  box-shadow:
-    0 12px 30px rgba(20, 23, 31, 0.11),
-    0 0 22px color-mix(in srgb, var(--tc, #1d6fd6) 32%, transparent);
+  border-color: #14171f;
+  background: var(--surface-1, #ffffff);
+  box-shadow: 0 10px 24px rgba(20, 23, 31, 0.09);
 }
 
-.tp-card.lead {
-  box-shadow:
-    0 12px 32px rgba(20, 23, 31, 0.11),
-    0 0 26px color-mix(in srgb, var(--tc, #1d6fd6) 38%, transparent);
+.tp-card.picked.lead {
+  border-color: #1d6fd6;
+  background: linear-gradient(180deg, rgba(29, 111, 214, 0.05), var(--surface-1, #ffffff) 58%);
+  box-shadow: 0 10px 24px rgba(29, 111, 214, 0.12);
 }
 
 .tp-card.roster-full {
@@ -365,42 +373,71 @@
   cursor: default;
 }
 
-.tp-card-glow {
+/* Bold Nintendo corner stamp */
+.tp-slot-badge {
   position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    220px 140px at 85% 15%,
-    color-mix(in srgb, var(--tc, #1d6fd6) 22%, transparent),
-    transparent 70%
-  );
-  transition: opacity 0.22s var(--ease-glide);
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  font-family: var(--font-display, 'Outfit', sans-serif);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
-.tp-card:hover .tp-card-glow,
-.tp-card.picked .tp-card-glow {
-  opacity: 1;
+.tp-slot-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.tp-slot-badge.lead {
+  background: #1d6fd6;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(29, 111, 214, 0.28);
+}
+
+.tp-slot-badge.bench {
+  background: #14171f;
+  border: 0;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(20, 23, 31, 0.2);
 }
 
 .tp-sprite-box {
   width: 68px;
   height: 68px;
-  transition:
-    border-color 0.2s var(--ease-glide),
-    box-shadow 0.2s var(--ease-glide);
+  border-radius: var(--radius-md, 14px);
+  background: var(--surface-0, #f3f1ec);
+  border: 1px solid var(--border-hairline, rgba(20, 23, 31, 0.08));
+  box-shadow: none;
+  display: grid;
+  place-items: center;
 }
 
 .tp-card:hover .tp-sprite-box,
 .tp-card.picked .tp-sprite-box {
-  border-color: color-mix(in srgb, var(--tc, #1d6fd6) 58%, rgba(255, 255, 255, 0.2));
-  box-shadow: 0 0 16px color-mix(in srgb, var(--tc, #1d6fd6) 24%, transparent);
+  border-color: var(--border-default, rgba(20, 23, 31, 0.14));
+  box-shadow: none;
 }
 
 .tp-sprite-box img {
   width: 58px;
   height: 58px;
-  transition: transform 0.22s var(--ease-glide);
+  object-fit: contain;
+  filter: drop-shadow(0 3px 6px rgba(20, 23, 31, 0.14));
+  transition: transform 0.2s var(--ease-glide);
 }
 
 .tp-card:hover .tp-sprite-box img {
@@ -408,16 +445,65 @@
 }
 
 .tp-identity {
-  padding-right: 76px;
+  padding-right: 78px;
 }
 
 .tp-name-row h3 {
   font-size: 16.5px;
+  color: var(--ink-primary, #14171f);
+}
+
+.tp-lv {
+  color: var(--ink-muted, #727c8f);
 }
 
 .tp-meta {
   gap: 8px;
   font-size: 11.5px;
+  color: var(--ink-primary, #14171f);
+}
+
+.tp-meta b {
+  color: var(--ink-secondary, #4c5566);
+  font-weight: 600;
+}
+
+/* Neutral chalk move chips with crisp type dot */
+.tp-moves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline, rgba(20, 23, 31, 0.08));
+}
+
+.tp-move-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: var(--radius-xs, 6px);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  background: var(--surface-0, #f3f1ec);
+  border: 1px solid var(--border-hairline, rgba(20, 23, 31, 0.08));
+  color: var(--ink-primary, #14171f);
+  overflow: hidden;
+}
+
+.tp-move-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mc, #64748b);
+  flex-shrink: 0;
+}
+
+.tp-move-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ============================================================
@@ -435,7 +521,6 @@
   }
 
   .tp-header {
-    padding: 14px 16px;
     justify-content: center;
   }
 

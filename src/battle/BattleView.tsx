@@ -506,10 +506,28 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
 
   const isDoubles = format === 'Doubles' || mySlots.length > 1 || oppSlots.length > 1;
 
+  // Single ground-plane coordinates (foot anchor x/y + sprite centerY for projectiles)
+  const getSlotGround = (side: 'my' | 'opp', slotIdx: number, count: number) => {
+    if (side === 'opp') {
+      if (count > 1) {
+        return slotIdx === 0
+          ? { x: 56, y: 56, centerY: 46 }
+          : { x: 74, y: 58, centerY: 48 };
+      }
+      return { x: 65, y: 57, centerY: 47 };
+    }
+    if (count > 1) {
+      return slotIdx === 0
+        ? { x: 24, y: 78, centerY: 64 }
+        : { x: 44, y: 80, centerY: 66 };
+    }
+    return { x: 34, y: 79, centerY: 65 };
+  };
+
   // Arena coordinates (sprite centres, % of viewport) for each active slot.
   const slotPos = (side: 'my' | 'opp', n: number, count: number) => {
-    if (side === 'opp') return { x: count > 1 ? (n === 0 ? 54 : 72) : 63, y: 37 };
-    return { x: count > 1 ? (n === 0 ? 24 : 46) : 36, y: 66 };
+    const g = getSlotGround(side, n, count);
+    return { x: g.x, y: g.centerY };
   };
 
   // Compute live move effectiveness Numeric multiplier against a single target mon
@@ -1051,10 +1069,9 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
             : logTextLower.includes('by 1 stage')
               ? 1
               : null;
-    const x = side === 'opp'
-      ? (count > 1 ? (slotPosIdx === 0 ? 54 : 72) : 63)
-      : (count > 1 ? (slotPosIdx === 0 ? 24 : 46) : 36);
-    const top = side === 'opp' ? '47%' : '80%';
+    const ground = getSlotGround(side, slotPosIdx, count);
+    const x = ground.x;
+    const top = `${ground.y}%`;
 
     const isEntering = activeLogMessage?.meta?.kind === 'switch' && activeLogMessage.meta.id === mon.instanceId;
     const isMegaNow = activeLogMessage?.meta?.kind === 'mega' && activeLogMessage.meta.id === mon.instanceId;
@@ -1201,22 +1218,22 @@ export const BattleView: React.FC<BattleViewProps> = (props) => {
           <div className="ar-backdrop" style={{ backgroundImage: `url(${currentArena.file})` }} />
           <div className="ar-overlay" />
           {oppSlots.map(({ idx }, n) => {
-            const x = oppSlots.length > 1 ? (n === 0 ? 54 : 72) : 63;
+            const g = getSlotGround('opp', n, oppSlots.length);
             return (
               <div
                 key={`pad-opp-${idx}`}
                 className={`ar-pad ar-pad-opp ${oppSlots.length > 1 ? 'doubles' : ''}`}
-                style={{ left: `${x}%`, '--glow': currentArena.glow } as React.CSSProperties}
+                style={{ left: `${g.x}%`, top: `${g.y}%`, '--glow': currentArena.glow } as React.CSSProperties}
               />
             );
           })}
           {mySlots.map(({ idx, i }) => {
-            const x = mySlots.length > 1 ? (i === 0 ? 24 : 46) : 36;
+            const g = getSlotGround('my', i, mySlots.length);
             return (
               <div
                 key={`pad-my-${idx}`}
                 className={`ar-pad ar-pad-my ${mySlots.length > 1 ? 'doubles' : ''}`}
-                style={{ left: `${x}%`, '--glow': currentArena.glow } as React.CSSProperties}
+                style={{ left: `${g.x}%`, top: `${g.y}%`, '--glow': currentArena.glow } as React.CSSProperties}
               />
             );
           })}
